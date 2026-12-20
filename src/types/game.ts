@@ -36,6 +36,17 @@ export interface Task {
 }
 
 export const REVEAL_DURATION_SECONDS = 8;
+export const SABOTAGE_DURATION_SECONDS = 45;
+export const ROUND_GRACE_SECONDS = 30;
+export const MEETING_RESULT_DURATION_SECONDS = 6;
+
+export interface Vote {
+  id: string;
+  room_id: string;
+  meeting_count: number;
+  voter_id: string;
+  target_id: string | null;
+}
 
 export interface RoomSettings {
   impostors: number;

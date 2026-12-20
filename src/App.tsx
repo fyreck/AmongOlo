@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { HostResetButton } from '@/components/game/HostResetButton';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRoomRealtime } from '@/hooks/useRoomRealtime';
 import { useWakeLock } from '@/hooks/useWakeLock';
-import { fetchRoomSnapshot, type RoomSnapshot } from '@/lib/roomService';
+import { evaluateVictory } from '@/lib/gameRules';
+import {
+  checkAndApplyVictory,
+  endMatchBySabotage,
+  fetchRoomSnapshot,
+  type RoomSnapshot,
+} from '@/lib/roomService';
 import {
   clearRoomSession,
   getOrCreatePlayerId,
@@ -11,12 +16,15 @@ import {
 } from '@/lib/storage';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { CrewGameplayPage } from '@/pages/CrewGameplayPage';
+import { EndedPage } from '@/pages/EndedPage';
 import { HomePage } from '@/pages/HomePage';
 import { HubPage } from '@/pages/HubPage';
 import { ImpostorGameplayPage } from '@/pages/ImpostorGameplayPage';
 import { LobbyPage } from '@/pages/LobbyPage';
+import { MeetingPage } from '@/pages/MeetingPage';
+import { MeetingResultPage } from '@/pages/MeetingResultPage';
 import { RevealPage } from '@/pages/RevealPage';
-import type { Player, SessionMode, Task } from '@/types';
+import type { Player, Room, SessionMode, Task, Vote } from '@/types';
 
 interface ActiveSession {
   roomCode: string;
@@ -46,11 +54,13 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
     room,
     players,
     tasks,
+    votes,
     isRefreshing,
     syncError,
     setRoom,
     setPlayers,
     setTasks,
+    setVotes,
   } = useRoomRealtime({
     roomCode: session.roomCode,
     playerId,
@@ -58,20 +68,47 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
     initialRoom: session.snapshot.room,
     initialPlayers: session.snapshot.players,
     initialTasks: session.snapshot.tasks,
+    initialVotes: session.snapshot.votes,
     onRoomClosed: handleRoomClosed,
     onKicked: handleKicked,
   });
 
-  const keepScreenAwake = room?.status === 'REVEAL' || room?.status === 'PLAYING';
+  const lastVibratedMeetingRef = useRef<number>(
+    session.snapshot.room.status === 'MEETING'
+      ? session.snapshot.room.meeting_count
+      : 0,
+  );
+  const sabotageEndTriggeredRef = useRef<string | null>(null);
+  const victoryCheckKeyRef = useRef<string | null>(null);
+
+  const keepScreenAwake =
+    room?.status === 'REVEAL' ||
+    room?.status === 'PLAYING' ||
+    room?.status === 'MEETING' ||
+    room?.status === 'VOTING';
   useWakeLock(keepScreenAwake);
+
+  const currentPlayer = players.find((p) => p.id === playerId) ?? null;
+  const isHost =
+    session.mode === 'PLAYER' &&
+    room !== null &&
+    (room.host_id === playerId || Boolean(currentPlayer?.is_host));
 
   const applySnapshot = useCallback(
     (snapshot: RoomSnapshot) => {
       setRoom(snapshot.room);
       setPlayers(snapshot.players);
       setTasks(snapshot.tasks);
+      setVotes(snapshot.votes);
     },
-    [setPlayers, setRoom, setTasks],
+    [setPlayers, setRoom, setTasks, setVotes],
+  );
+
+  const handleRoomUpdated = useCallback(
+    (updated: Room) => {
+      setRoom(updated);
+    },
+    [setRoom],
   );
 
   const handleTaskUpdated = useCallback(
@@ -92,6 +129,116 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
     [setPlayers],
   );
 
+  const handleVoteCast = useCallback(
+    (vote: Vote) => {
+      setVotes((prev) => {
+        const exists = prev.some((v) => v.id === vote.id);
+        return exists
+          ? prev.map((v) => (v.id === vote.id ? vote : v))
+          : [...prev, vote];
+      });
+    },
+    [setVotes],
+  );
+
+  // Vibrate phones when a meeting starts
+  useEffect(() => {
+    if (
+      session.mode === 'PLAYER' &&
+      room?.status === 'MEETING' &&
+      room.meeting_count > lastVibratedMeetingRef.current
+    ) {
+      lastVibratedMeetingRef.current = room.meeting_count;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([400, 150, 400]);
+      }
+    }
+  }, [room?.meeting_count, room?.status, session.mode]);
+
+  // Rhythmic vibration on phones during active sabotage
+  const isSabotageActive =
+    room?.status === 'PLAYING' && Boolean(room.sabotage_ends_at);
+  useEffect(() => {
+    if (session.mode !== 'PLAYER' || !isSabotageActive) {
+      return;
+    }
+
+    const pulse = () => {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([200, 150, 200]);
+      }
+    };
+
+    pulse();
+    const intervalId = window.setInterval(pulse, 2500);
+    return () => window.clearInterval(intervalId);
+  }, [isSabotageActive, session.mode]);
+
+  // End match automatically if sabotage timer expires
+  useEffect(() => {
+    if (!room || room.status !== 'PLAYING' || !room.sabotage_ends_at) {
+      sabotageEndTriggeredRef.current = null;
+      return;
+    }
+
+    const endsMs = Date.parse(room.sabotage_ends_at);
+    if (Number.isNaN(endsMs)) {
+      return;
+    }
+
+    const key = `${room.id}:${room.sabotage_ends_at}`;
+    const delayMs = isHost ? 0 : 1500;
+    const waitMs = Math.max(0, endsMs + delayMs - Date.now());
+
+    const timerId = window.setTimeout(() => {
+      if (sabotageEndTriggeredRef.current === key) {
+        return;
+      }
+      sabotageEndTriggeredRef.current = key;
+      void endMatchBySabotage(room.id)
+        .then((ended) => {
+          if (ended) {
+            setRoom(ended);
+          }
+        })
+        .catch(() => {
+          sabotageEndTriggeredRef.current = null;
+        });
+    }, waitMs);
+
+    return () => window.clearTimeout(timerId);
+  }, [isHost, room, setRoom]);
+
+  // Host safety-net victory check during PLAYING
+  useEffect(() => {
+    if (!isHost || !room || room.status !== 'PLAYING') {
+      victoryCheckKeyRef.current = null;
+      return;
+    }
+
+    const victory = evaluateVictory(players, tasks);
+    if (!victory) {
+      victoryCheckKeyRef.current = null;
+      return;
+    }
+
+    const key = `${room.id}:${room.round_started_at ?? ''}:${victory.winner}:${victory.reason}`;
+    if (victoryCheckKeyRef.current === key) {
+      return;
+    }
+
+    victoryCheckKeyRef.current = key;
+    void checkAndApplyVictory(room.id)
+      .then((ended) => {
+        if (ended) {
+          setRoom(ended);
+        }
+      })
+      .catch(() => {
+        victoryCheckKeyRef.current = null;
+      });
+  }, [isHost, players, room, setRoom, tasks]);
+
   if (!room) {
     return (
       <div className="min-h-screen w-full max-w-md mx-auto px-page-margin py-gutter-xl flex flex-col items-center justify-center gap-gutter-sm text-center">
@@ -111,15 +258,14 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
         room={room}
         players={players}
         tasks={tasks}
+        votes={votes}
         isRefreshing={isRefreshing}
         syncError={syncError}
+        onSnapshotChange={applySnapshot}
         onExit={() => onExit()}
       />
     );
   }
-
-  const currentPlayer = players.find((p) => p.id === playerId) ?? null;
-  const isHost = room.host_id === playerId || Boolean(currentPlayer?.is_host);
 
   if (room.status === 'LOBBY') {
     return (
@@ -129,7 +275,7 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
         playerId={playerId}
         isRefreshing={isRefreshing}
         syncError={syncError}
-        onRoomChange={(next) => setRoom(next)}
+        onRoomChange={handleRoomUpdated}
         onPlayersChange={(next) => setPlayers(next)}
         onSnapshotChange={applySnapshot}
         onLeftRoom={() => onExit()}
@@ -143,7 +289,7 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
         room={room}
         players={players}
         playerId={playerId}
-        onRoomChange={(next) => setRoom(next)}
+        onRoomChange={handleRoomUpdated}
         onResetToLobby={applySnapshot}
       />
     );
@@ -157,8 +303,10 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
           players={players}
           tasks={tasks}
           playerId={playerId}
+          onRoomUpdated={handleRoomUpdated}
           onTaskUpdated={handleTaskUpdated}
           onPlayerUpdated={handlePlayerUpdated}
+          onSnapshotChange={applySnapshot}
           onResetToLobby={applySnapshot}
         />
       );
@@ -170,33 +318,52 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
         players={players}
         tasks={tasks}
         playerId={playerId}
+        onRoomUpdated={handleRoomUpdated}
         onTaskUpdated={handleTaskUpdated}
         onPlayerUpdated={handlePlayerUpdated}
+        onSnapshotChange={applySnapshot}
+        onResetToLobby={applySnapshot}
+      />
+    );
+  }
+
+  if (room.status === 'MEETING') {
+    return (
+      <MeetingPage
+        room={room}
+        players={players}
+        votes={votes}
+        playerId={playerId}
+        onRoomUpdated={handleRoomUpdated}
+        onVoteCast={handleVoteCast}
+        onResetToLobby={applySnapshot}
+      />
+    );
+  }
+
+  if (room.status === 'VOTING') {
+    return (
+      <MeetingResultPage
+        room={room}
+        players={players}
+        votes={votes}
+        playerId={playerId}
+        onRoomUpdated={handleRoomUpdated}
         onResetToLobby={applySnapshot}
       />
     );
   }
 
   return (
-    <div className="min-h-screen w-full max-w-md mx-auto px-page-margin py-gutter-xl flex flex-col items-center justify-center gap-gutter-md text-center">
-      <span className="font-code text-label-sm uppercase text-on-surface-variant">
-        STANZA {room.code}
-      </span>
-      <h1 className="font-display text-display-lg-mobile uppercase text-primary">
-        FASE {room.status}
-      </h1>
-      <p className="font-code text-label-sm uppercase text-on-surface-variant">
-        DISPONIBILE NEI PROSSIMI SPRINT
-      </p>
-      {isHost && (
-        <div className="pt-gutter-md">
-          <HostResetButton
-            roomId={room.id}
-            onResetComplete={applySnapshot}
-          />
-        </div>
-      )}
-    </div>
+    <EndedPage
+      room={room}
+      players={players}
+      tasks={tasks}
+      playerId={playerId}
+      mode="PLAYER"
+      onResetToLobby={applySnapshot}
+      onExit={() => onExit()}
+    />
   );
 }
 

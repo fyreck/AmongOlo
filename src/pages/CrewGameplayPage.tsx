@@ -1,21 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Circle } from 'lucide-react';
+import { ConfirmActionButton } from '@/components/game/ConfirmActionButton';
 import { HostResetButton } from '@/components/game/HostResetButton';
+import { SabotageBanner } from '@/components/game/SabotageBanner';
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
 import { TaskMinigameModal } from '@/components/minigames/TaskMinigameModal';
 import {
+  callMeeting,
   markPlayerAsBody,
   type RoomSnapshot,
 } from '@/lib/roomService';
-import type { Player, Room, Task } from '@/types';
+import {
+  ROUND_GRACE_SECONDS,
+  type Player,
+  type Room,
+  type Task,
+} from '@/types';
 
 interface CrewGameplayPageProps {
   room: Room;
   players: Player[];
   tasks: Task[];
   playerId: string;
+  onRoomUpdated: (updated: Room) => void;
   onTaskUpdated: (updated: Task) => void;
   onPlayerUpdated: (updated: Player) => void;
+  onSnapshotChange: (snapshot: RoomSnapshot) => void;
   onResetToLobby: (snapshot: RoomSnapshot) => void;
 }
 
@@ -26,14 +36,17 @@ export function CrewGameplayPage({
   players,
   tasks,
   playerId,
+  onRoomUpdated,
   onTaskUpdated,
   onPlayerUpdated,
+  onSnapshotChange,
   onResetToLobby,
 }: CrewGameplayPageProps) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [isMarkingDead, setIsMarkingDead] = useState(false);
+  const [isCallingMeeting, setIsCallingMeeting] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const holdStartRef = useRef<number | null>(null);
@@ -44,6 +57,39 @@ export function CrewGameplayPage({
   const isHost = room.host_id === playerId || Boolean(currentPlayer?.is_host);
   const playerStatus = currentPlayer?.status ?? 'ALIVE';
   const myTasks = tasks.filter((task) => task.player_id === playerId);
+
+  const sabotageEndsMs = room.sabotage_ends_at
+    ? Date.parse(room.sabotage_ends_at)
+    : Number.NaN;
+  const isSabotageActive =
+    !Number.isNaN(sabotageEndsMs) && room.sabotage_ends_at !== null;
+  const sabotageRemainingSec = isSabotageActive
+    ? Math.max(0, Math.ceil((sabotageEndsMs - nowMs) / 1000))
+    : 0;
+
+  const roundStartMs = room.round_started_at
+    ? Date.parse(room.round_started_at)
+    : Number.NaN;
+  const roundElapsedSec = Number.isNaN(roundStartMs)
+    ? ROUND_GRACE_SECONDS
+    : Math.max(0, (nowMs - roundStartMs) / 1000);
+  const emergencyWaitSec = Math.max(
+    0,
+    Math.ceil(ROUND_GRACE_SECONDS - roundElapsedSec),
+  );
+  const canCallEmergency =
+    playerStatus === 'ALIVE' &&
+    !currentPlayer?.emergency_used &&
+    !isSabotageActive &&
+    emergencyWaitSec === 0 &&
+    !isCallingMeeting;
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(intervalId);
+  }, []);
 
   const cancelHold = () => {
     holdStartRef.current = null;
@@ -112,6 +158,55 @@ export function CrewGameplayPage({
     holdRafRef.current = window.requestAnimationFrame(step);
   };
 
+  const handleReportBody = async () => {
+    if (isCallingMeeting || playerStatus !== 'ALIVE') {
+      return;
+    }
+    setError(null);
+    setIsCallingMeeting(true);
+    try {
+      const snapshot = await callMeeting({
+        roomId: room.id,
+        reason: `Corpo segnalato da ${currentPlayer?.name ?? 'Giocatore'}`,
+        isEmergency: false,
+      });
+      if (snapshot) {
+        onSnapshotChange(snapshot);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Errore segnalazione corpo',
+      );
+    } finally {
+      setIsCallingMeeting(false);
+    }
+  };
+
+  const handleEmergency = async () => {
+    if (!canCallEmergency) {
+      return;
+    }
+    setError(null);
+    setIsCallingMeeting(true);
+    try {
+      const snapshot = await callMeeting({
+        roomId: room.id,
+        reason: "Riunione d'emergenza",
+        isEmergency: true,
+        callerPlayerId: playerId,
+      });
+      if (snapshot) {
+        onSnapshotChange(snapshot);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Errore avvio emergenza',
+      );
+    } finally {
+      setIsCallingMeeting(false);
+    }
+  };
+
   if (playerStatus === 'BODY') {
     return (
       <div className="min-h-screen w-full max-w-md mx-auto bg-background px-page-margin py-gutter-xl flex flex-col justify-between gap-section">
@@ -153,6 +248,14 @@ export function CrewGameplayPage({
     );
   }
 
+  const emergencyLabel = currentPlayer?.emergency_used
+    ? 'EMERGENZA USATA'
+    : isSabotageActive
+      ? 'EMERGENZA BLOCCATA'
+      : emergencyWaitSec > 0
+        ? `EMERGENZA (${emergencyWaitSec}s)`
+        : 'EMERGENZA';
+
   return (
     <div className="min-h-screen w-full max-w-md mx-auto flex flex-col">
       <header className="px-page-margin pt-gutter-lg pb-gutter-md border-b border-outline flex flex-col gap-gutter-md">
@@ -185,9 +288,21 @@ export function CrewGameplayPage({
 
       <main
         className={`flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-md ${
-          playerStatus === 'ALIVE' ? 'pb-36' : 'pb-gutter-xl'
+          playerStatus === 'ALIVE' ? 'pb-48' : 'pb-gutter-xl'
         }`}
       >
+        {isSabotageActive && (
+          <SabotageBanner
+            room={room}
+            players={players}
+            playerId={playerId}
+            canDefuse={playerStatus === 'ALIVE'}
+            remainingSeconds={sabotageRemainingSec}
+            onRoomUpdated={onRoomUpdated}
+            onError={setError}
+          />
+        )}
+
         {error && (
           <div
             role="alert"
@@ -199,17 +314,6 @@ export function CrewGameplayPage({
             />
             <span className="font-body text-body-md text-on-surface">
               {error}
-            </span>
-          </div>
-        )}
-
-        {notice && (
-          <div
-            role="status"
-            className="bg-surface border border-outline rounded p-gutter-md"
-          >
-            <span className="font-code text-label-sm uppercase text-on-surface-variant">
-              {notice}
             </span>
           </div>
         )}
@@ -226,7 +330,6 @@ export function CrewGameplayPage({
               disabled={task.completed}
               onClick={() => {
                 setError(null);
-                setNotice(null);
                 setSelectedTask(task);
               }}
               className={`w-full text-left bg-surface border border-outline rounded-md p-gutter-lg flex items-center justify-between gap-gutter-md transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
@@ -270,41 +373,47 @@ export function CrewGameplayPage({
 
       {playerStatus === 'ALIVE' && (
         <footer className="fixed bottom-0 inset-x-0 z-20 bg-background border-t border-outline">
-          <div className="max-w-md mx-auto px-page-margin py-gutter-md grid grid-cols-2 gap-gutter-sm">
-            <button
-              type="button"
-              onClick={() =>
-                setNotice('Segnalazione corpo disponibile nello Sprint 4')
-              }
-              className="min-h-[56px] w-full bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface rounded border border-primary px-gutter-sm py-gutter-xs flex items-center justify-center text-center transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus"
-            >
-              <span className="font-label text-label-lg uppercase">
-                SEGNALA CORPO
-              </span>
-            </button>
+          <div className="max-w-md mx-auto px-page-margin py-gutter-md flex flex-col gap-gutter-sm">
+            <ConfirmActionButton
+              label={emergencyLabel}
+              confirmLabel="CONFERMA EMERGENZA"
+              disabled={!canCallEmergency}
+              className="bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface border-outline"
+              onConfirm={handleEmergency}
+            />
 
-            <button
-              type="button"
-              disabled={isMarkingDead}
-              onPointerDown={handleHoldStart}
-              onPointerUp={cancelHold}
-              onPointerLeave={cancelHold}
-              onPointerCancel={cancelHold}
-              onContextMenu={(event) => event.preventDefault()}
-              className="relative overflow-hidden select-none touch-none min-h-[56px] w-full bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface rounded border border-outline px-gutter-sm py-gutter-xs flex flex-col items-center justify-center text-center transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40"
-            >
-              <span className="font-label text-label-lg uppercase">
-                {isMarkingDead ? 'REGISTRAZIONE' : 'SONO MORTO'}
-              </span>
-              <span className="font-code text-label-sm text-on-surface-variant">
-                (tieni premuto 2s)
-              </span>
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 left-0 h-1 bg-primary"
-                style={{ width: `${Math.round(holdProgress * 100)}%` }}
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              <ConfirmActionButton
+                label={isCallingMeeting ? 'INVIO' : 'SEGNALA CORPO'}
+                confirmLabel="CONFERMA CORPO"
+                disabled={isCallingMeeting}
+                className="bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface border-primary"
+                onConfirm={handleReportBody}
               />
-            </button>
+
+              <button
+                type="button"
+                disabled={isMarkingDead}
+                onPointerDown={handleHoldStart}
+                onPointerUp={cancelHold}
+                onPointerLeave={cancelHold}
+                onPointerCancel={cancelHold}
+                onContextMenu={(event) => event.preventDefault()}
+                className="relative overflow-hidden select-none touch-none min-h-[56px] w-full bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface rounded border border-outline px-gutter-sm py-gutter-xs flex flex-col items-center justify-center text-center transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40"
+              >
+                <span className="font-label text-label-lg uppercase">
+                  {isMarkingDead ? 'REGISTRAZIONE' : 'SONO MORTO'}
+                </span>
+                <span className="font-code text-label-sm text-on-surface-variant">
+                  (tieni premuto 2s)
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 left-0 h-1 bg-primary"
+                  style={{ width: `${Math.round(holdProgress * 100)}%` }}
+                />
+              </button>
+            </div>
           </div>
         </footer>
       )}

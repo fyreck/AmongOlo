@@ -1,21 +1,33 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Circle, Crosshair, Lock, Zap } from 'lucide-react';
+import { ConfirmActionButton } from '@/components/game/ConfirmActionButton';
 import { HostResetButton } from '@/components/game/HostResetButton';
+import { SabotageBanner } from '@/components/game/SabotageBanner';
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
 import { TaskMinigameModal } from '@/components/minigames/TaskMinigameModal';
 import {
+  callMeeting,
   recordImpostorKill,
+  startSabotage,
   type RoomSnapshot,
 } from '@/lib/roomService';
-import type { Player, Room, Task } from '@/types';
+import {
+  ROUND_GRACE_SECONDS,
+  SABOTAGE_DURATION_SECONDS,
+  type Player,
+  type Room,
+  type Task,
+} from '@/types';
 
 interface ImpostorGameplayPageProps {
   room: Room;
   players: Player[];
   tasks: Task[];
   playerId: string;
+  onRoomUpdated: (updated: Room) => void;
   onTaskUpdated: (updated: Task) => void;
   onPlayerUpdated: (updated: Player) => void;
+  onSnapshotChange: (snapshot: RoomSnapshot) => void;
   onResetToLobby: (snapshot: RoomSnapshot) => void;
 }
 
@@ -60,14 +72,17 @@ export function ImpostorGameplayPage({
   players,
   tasks,
   playerId,
+  onRoomUpdated,
   onTaskUpdated,
   onPlayerUpdated,
+  onSnapshotChange,
   onResetToLobby,
 }: ImpostorGameplayPageProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [isRecordingKill, setIsRecordingKill] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [isStartingSabotage, setIsStartingSabotage] = useState(false);
+  const [isCallingMeeting, setIsCallingMeeting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const currentPlayer = players.find((p) => p.id === playerId) ?? null;
@@ -87,6 +102,35 @@ export function ImpostorGameplayPage({
   );
   const canKill = !isGhost && remainingSeconds === 0 && !isRecordingKill;
 
+  const sabotageEndsMs = room.sabotage_ends_at
+    ? Date.parse(room.sabotage_ends_at)
+    : Number.NaN;
+  const isSabotageActive =
+    !Number.isNaN(sabotageEndsMs) && room.sabotage_ends_at !== null;
+  const sabotageRemainingSec = isSabotageActive
+    ? Math.max(0, Math.ceil((sabotageEndsMs - nowMs) / 1000))
+    : 0;
+
+  const roundStartMs = room.round_started_at
+    ? Date.parse(room.round_started_at)
+    : Number.NaN;
+  const roundElapsedSec = Number.isNaN(roundStartMs)
+    ? ROUND_GRACE_SECONDS
+    : Math.max(0, (nowMs - roundStartMs) / 1000);
+  const graceWaitSec = Math.max(
+    0,
+    Math.ceil(ROUND_GRACE_SECONDS - roundElapsedSec),
+  );
+
+  const canSabotage =
+    !isGhost && !isSabotageActive && graceWaitSec === 0 && !isStartingSabotage;
+  const canCallEmergency =
+    !isGhost &&
+    !currentPlayer?.emergency_used &&
+    !isSabotageActive &&
+    graceWaitSec === 0 &&
+    !isCallingMeeting;
+
   const progressRatio =
     cooldownTotal > 0 ? remainingSeconds / cooldownTotal : 0;
   const strokeDashoffset = RING_CIRCUMFERENCE * (1 - progressRatio);
@@ -104,7 +148,6 @@ export function ImpostorGameplayPage({
     }
 
     setError(null);
-    setNotice(null);
     setIsRecordingKill(true);
 
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -124,11 +167,95 @@ export function ImpostorGameplayPage({
     }
   };
 
+  const handleStartSabotage = async () => {
+    if (!canSabotage) {
+      return;
+    }
+
+    setError(null);
+    setIsStartingSabotage(true);
+    try {
+      const updated = await startSabotage(room.id);
+      onRoomUpdated(updated);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Errore avvio sabotaggio',
+      );
+    } finally {
+      setIsStartingSabotage(false);
+    }
+  };
+
+  const handleReportBody = async () => {
+    if (isGhost || isCallingMeeting) {
+      return;
+    }
+    setError(null);
+    setIsCallingMeeting(true);
+    try {
+      const snapshot = await callMeeting({
+        roomId: room.id,
+        reason: `Corpo segnalato da ${currentPlayer?.name ?? 'Giocatore'}`,
+        isEmergency: false,
+      });
+      if (snapshot) {
+        onSnapshotChange(snapshot);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Errore segnalazione corpo',
+      );
+    } finally {
+      setIsCallingMeeting(false);
+    }
+  };
+
+  const handleEmergency = async () => {
+    if (!canCallEmergency) {
+      return;
+    }
+    setError(null);
+    setIsCallingMeeting(true);
+    try {
+      const snapshot = await callMeeting({
+        roomId: room.id,
+        reason: "Riunione d'emergenza",
+        isEmergency: true,
+        callerPlayerId: playerId,
+      });
+      if (snapshot) {
+        onSnapshotChange(snapshot);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Errore avvio emergenza',
+      );
+    } finally {
+      setIsCallingMeeting(false);
+    }
+  };
+
   const badgeText = isGhost
     ? 'IMPOSTORE • FANTASMA'
     : partners.length > 0
       ? `IMPOSTORE • SOCIO: ${partners.map((p) => p.name.toUpperCase()).join(', ')}`
       : 'IMPOSTORE • SOLITARIO';
+
+  const sabotageButtonText = isSabotageActive
+    ? `SABOTAGGIO ATTIVO (${sabotageRemainingSec}s)`
+    : graceWaitSec > 0
+      ? `SABOTAGGIO TRA ${graceWaitSec}s`
+      : isStartingSabotage
+        ? 'AVVIO SABOTAGGIO'
+        : `AVVIA SABOTAGGIO (${SABOTAGE_DURATION_SECONDS}s)`;
+
+  const emergencyLabel = currentPlayer?.emergency_used
+    ? 'EMERGENZA USATA'
+    : isSabotageActive
+      ? 'EMERGENZA BLOCCATA'
+      : graceWaitSec > 0
+        ? `EMERGENZA (${graceWaitSec}s)`
+        : 'EMERGENZA';
 
   return (
     <div className="min-h-screen w-full max-w-md mx-auto flex flex-col">
@@ -156,7 +283,19 @@ export function ImpostorGameplayPage({
         </div>
       </header>
 
-      <main className="flex-1 px-page-margin py-gutter-lg pb-32 flex flex-col gap-gutter-lg">
+      <main className={`flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg ${isGhost ? 'pb-gutter-xl' : 'pb-36'}`}>
+        {isSabotageActive && (
+          <SabotageBanner
+            room={room}
+            players={players}
+            playerId={playerId}
+            canDefuse={false}
+            remainingSeconds={sabotageRemainingSec}
+            onRoomUpdated={onRoomUpdated}
+            onError={setError}
+          />
+        )}
+
         {error && (
           <div
             role="alert"
@@ -168,17 +307,6 @@ export function ImpostorGameplayPage({
             />
             <span className="font-body text-body-md text-on-surface">
               {error}
-            </span>
-          </div>
-        )}
-
-        {notice && (
-          <div
-            role="status"
-            className="bg-surface border border-outline rounded p-gutter-md"
-          >
-            <span className="font-code text-label-sm uppercase text-on-surface-variant">
-              {notice}
             </span>
           </div>
         )}
@@ -248,13 +376,17 @@ export function ImpostorGameplayPage({
 
         <button
           type="button"
-          disabled
-          aria-disabled="true"
-          className="min-h-[56px] w-full bg-surface-container text-on-surface-variant rounded border border-outline px-gutter-lg py-gutter-md flex items-center justify-center gap-gutter-sm opacity-60 cursor-not-allowed"
+          disabled={!canSabotage}
+          onClick={() => void handleStartSabotage()}
+          className={`min-h-[56px] w-full rounded border px-gutter-lg py-gutter-md flex items-center justify-center gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
+            canSabotage
+              ? 'bg-primary hover:bg-primary-hover active:bg-primary-hover text-on-primary border-primary'
+              : 'bg-surface-container text-on-surface-variant border-outline opacity-60 cursor-not-allowed'
+          }`}
         >
           <Zap className="w-5 h-5 shrink-0" aria-hidden="true" />
-          <span className="font-label text-label-lg uppercase">
-            AVVIA SABOTAGGIO (SPRINT 4)
+          <span className="font-label text-label-lg uppercase tabular-nums">
+            {sabotageButtonText}
           </span>
         </button>
 
@@ -270,7 +402,6 @@ export function ImpostorGameplayPage({
                 disabled={task.completed}
                 onClick={() => {
                   setError(null);
-                  setNotice(null);
                   setSelectedTask(task);
                 }}
                 className={`min-h-[56px] w-full text-left bg-surface border border-outline rounded p-gutter-md flex items-center justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
@@ -313,21 +444,27 @@ export function ImpostorGameplayPage({
         </section>
       </main>
 
-      <footer className="fixed bottom-0 inset-x-0 z-20 bg-background border-t border-outline">
-        <div className="max-w-md mx-auto px-page-margin py-gutter-md">
-          <button
-            type="button"
-            onClick={() =>
-              setNotice('Segnalazione corpo disponibile nello Sprint 4')
-            }
-            className="min-h-[56px] w-full bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface rounded border border-primary px-gutter-lg py-gutter-md flex items-center justify-center transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus"
-          >
-            <span className="font-label text-label-lg uppercase">
-              SEGNALA CORPO
-            </span>
-          </button>
-        </div>
-      </footer>
+      {!isGhost && (
+        <footer className="fixed bottom-0 inset-x-0 z-20 bg-background border-t border-outline">
+          <div className="max-w-md mx-auto px-page-margin py-gutter-md grid grid-cols-2 gap-gutter-sm">
+            <ConfirmActionButton
+              label={isCallingMeeting ? 'INVIO' : 'SEGNALA CORPO'}
+              confirmLabel="CONFERMA CORPO"
+              disabled={isCallingMeeting}
+              className="bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface border-primary"
+              onConfirm={handleReportBody}
+            />
+            <ConfirmActionButton
+              label={emergencyLabel}
+              confirmLabel="CONFERMA"
+              disabled={!canCallEmergency}
+              className="bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface border-outline"
+              onConfirm={handleEmergency}
+            />
+          </div>
+        </footer>
+      )}
+
       <TaskMinigameModal
         task={selectedTask}
         roomId={room.id}

@@ -1,48 +1,173 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   LogOut,
   Megaphone,
+  ShieldAlert,
   ShieldCheck,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
 import { Button } from '@/components/ui/Button';
-import { playSynthesizedSiren, unlockSirenAudio } from '@/lib/sirenAudio';
-import type { Player, Room, Task } from '@/types';
+import { tallyMeetingVotes } from '@/lib/gameRules';
+import { callMeeting, type RoomSnapshot } from '@/lib/roomService';
+import {
+  playMeetingAlarm,
+  playSynthesizedSiren,
+  startSirenLoop,
+  stopSirenLoop,
+  unlockSirenAudio,
+} from '@/lib/sirenAudio';
+import { EndedPage } from '@/pages/EndedPage';
+import {
+  MEETING_RESULT_DURATION_SECONDS,
+  ROUND_GRACE_SECONDS,
+  type Player,
+  type Room,
+  type Task,
+  type Vote,
+} from '@/types';
 
 interface HubPageProps {
   room: Room;
   players: Player[];
   tasks: Task[];
+  votes: Vote[];
   isRefreshing: boolean;
   syncError: string | null;
+  onSnapshotChange: (snapshot: RoomSnapshot) => void;
   onExit: () => void;
+}
+
+function formatTimer(totalSeconds: number): string {
+  const safe = Math.max(0, totalSeconds);
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
 export function HubPage({
   room,
   players,
   tasks,
+  votes,
   isRefreshing,
   syncError,
+  onSnapshotChange,
   onExit,
 }: HubPageProps) {
   const [sirenEnabled, setSirenEnabled] = useState(false);
   const [isTestingAudio, setIsTestingAudio] = useState(false);
+  const [isCallingEmergency, setIsCallingEmergency] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [blinkAlt, setBlinkAlt] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const aliveCount = players.filter((p) => p.status === 'ALIVE').length;
+  const lastAlarmMeetingRef = useRef<number>(0);
 
-  const statusLabel =
-    room.status === 'LOBBY'
-      ? `IN ATTESA IN LOBBY • ${players.length} GIOCATORI`
-      : room.status === 'REVEAL'
-        ? `ASSEGNAZIONE RUOLI • ${aliveCount} VIVI`
-        : room.status === 'PLAYING'
-          ? `PARTITA IN CORSO • ${aliveCount} VIVI`
-          : `FASE ${room.status} • ${aliveCount} VIVI`;
+  const alivePlayers = players.filter((p) => p.status === 'ALIVE');
+  const aliveCount = alivePlayers.length;
+
+  const sabotageEndsMs = room.sabotage_ends_at
+    ? Date.parse(room.sabotage_ends_at)
+    : Number.NaN;
+  const isSabotageActive =
+    room.status === 'PLAYING' &&
+    !Number.isNaN(sabotageEndsMs) &&
+    room.sabotage_ends_at !== null;
+  const sabotageRemainingSec = isSabotageActive
+    ? Math.max(0, Math.ceil((sabotageEndsMs - nowMs) / 1000))
+    : 0;
+
+  const aliveCrewIds = new Set(
+    players
+      .filter((p) => p.role === 'CREW' && p.status === 'ALIVE')
+      .map((p) => p.id),
+  );
+  const defuserCount = room.sabotage_defusers.filter((id) =>
+    aliveCrewIds.has(id),
+  ).length;
+
+  const roundStartMs = room.round_started_at
+    ? Date.parse(room.round_started_at)
+    : Number.NaN;
+  const roundElapsedSec = Number.isNaN(roundStartMs)
+    ? ROUND_GRACE_SECONDS
+    : Math.max(0, (nowMs - roundStartMs) / 1000);
+  const graceWaitSec = Math.max(
+    0,
+    Math.ceil(ROUND_GRACE_SECONDS - roundElapsedSec),
+  );
+  const canCallEmergency =
+    room.status === 'PLAYING' &&
+    !isSabotageActive &&
+    graceWaitSec === 0 &&
+    !isCallingEmergency;
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  // Discrete non-CSS-animated red flash for active sabotage banner
+  useEffect(() => {
+    if (!isSabotageActive) {
+      setBlinkAlt(false);
+      return;
+    }
+    const intervalId = window.setInterval(() => {
+      setBlinkAlt((prev) => !prev);
+    }, 500);
+    return () => window.clearInterval(intervalId);
+  }, [isSabotageActive]);
+
+  // Siren loop during active sabotage
+  useEffect(() => {
+    if (sirenEnabled && isSabotageActive) {
+      void startSirenLoop();
+    } else {
+      stopSirenLoop();
+    }
+    return () => {
+      stopSirenLoop();
+    };
+  }, [isSabotageActive, sirenEnabled]);
+
+  // Short alarm sound when entering a meeting
+  useEffect(() => {
+    if (
+      sirenEnabled &&
+      room.status === 'MEETING' &&
+      room.meeting_count > lastAlarmMeetingRef.current
+    ) {
+      lastAlarmMeetingRef.current = room.meeting_count;
+      stopSirenLoop();
+      void playMeetingAlarm();
+    }
+  }, [room.meeting_count, room.status, sirenEnabled]);
+
+  useEffect(() => {
+    return () => {
+      stopSirenLoop();
+    };
+  }, []);
+
+  if (room.status === 'ENDED') {
+    return (
+      <EndedPage
+        room={room}
+        players={players}
+        tasks={tasks}
+        playerId=""
+        mode="HUB"
+        onExit={onExit}
+      />
+    );
+  }
 
   const handleToggleSiren = async () => {
     setNotice(null);
@@ -55,6 +180,7 @@ export function HubPage({
       }
       return;
     }
+    stopSirenLoop();
     setSirenEnabled(false);
   };
 
@@ -78,6 +204,72 @@ export function HubPage({
       }, 1600);
     }
   };
+
+  const handleEmergencyClick = async () => {
+    if (!canCallEmergency) {
+      if (room.status !== 'PLAYING') {
+        setNotice('Disponibile durante il round di gioco');
+      } else if (isSabotageActive) {
+        setNotice('Impossibile chiamare emergenza durante un sabotaggio');
+      } else if (graceWaitSec > 0) {
+        setNotice(`Emergenza disponibile tra ${graceWaitSec}s`);
+      }
+      return;
+    }
+
+    setNotice(null);
+    setIsCallingEmergency(true);
+    try {
+      const snapshot = await callMeeting({
+        roomId: room.id,
+        reason: "Riunione d'emergenza",
+        isEmergency: true,
+      });
+      if (snapshot) {
+        onSnapshotChange(snapshot);
+      }
+    } catch (err) {
+      setNotice(
+        err instanceof Error ? err.message : 'Errore avvio emergenza',
+      );
+    } finally {
+      setIsCallingEmergency(false);
+    }
+  };
+
+  const statusLabel =
+    room.status === 'LOBBY'
+      ? `IN ATTESA IN LOBBY • ${players.length} GIOCATORI`
+      : room.status === 'REVEAL'
+        ? `ASSEGNAZIONE RUOLI • ${aliveCount} VIVI`
+        : room.status === 'PLAYING'
+          ? `PARTITA IN CORSO • ${aliveCount} VIVI`
+          : room.status === 'MEETING'
+            ? `RIUNIONE IN CORSO • ${aliveCount} VIVI`
+            : `ESITO VOTAZIONE • ${aliveCount} VIVI`;
+
+  const meetingVotes = votes.filter((v) => v.meeting_count === room.meeting_count);
+  const voterIds = new Set(meetingVotes.map((v) => v.voter_id));
+  const votedAliveCount = alivePlayers.filter((p) => voterIds.has(p.id)).length;
+  const meetingEndsMs = room.meeting_ends_at
+    ? Date.parse(room.meeting_ends_at)
+    : Number.NaN;
+  const meetingRemainingSec = Number.isNaN(meetingEndsMs)
+    ? 0
+    : Math.max(0, Math.ceil((meetingEndsMs - nowMs) / 1000));
+
+  const votingTally = tallyMeetingVotes(
+    meetingVotes,
+    players.map((p) => ({ ...p, status: 'ALIVE' as const })),
+    room.meeting_count,
+  );
+  const votingResultEntries = Object.entries(votingTally.countsByTarget)
+    .sort((a, b) => b[1] - a[1])
+    .map(([targetId, count]) => ({
+      id: targetId,
+      name: players.find((p) => p.id === targetId)?.name ?? 'Giocatore',
+      count,
+    }));
 
   return (
     <div className="min-h-screen w-full max-w-7xl mx-auto px-gutter-lg md:px-gutter-xl py-gutter-lg flex flex-col justify-between gap-gutter-xl">
@@ -104,7 +296,34 @@ export function HubPage({
         </div>
       </header>
 
-      <main className="flex-1 flex flex-col items-center justify-center gap-gutter-lg">
+      <main className="flex-1 flex flex-col items-center justify-center gap-gutter-lg w-full">
+        {isSabotageActive && (
+          <div
+            role="alert"
+            className={`w-full max-w-3xl border-2 border-primary rounded-md px-gutter-xl py-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md ${
+              blinkAlt ? 'bg-primary/25' : 'bg-surface'
+            }`}
+          >
+            <div className="flex items-center gap-gutter-md">
+              <ShieldAlert
+                className="w-8 h-8 text-primary shrink-0"
+                aria-hidden="true"
+              />
+              <div className="flex flex-col gap-gutter-xs">
+                <span className="font-display text-display-lg-mobile uppercase text-primary">
+                  SABOTAGGIO ATTIVO
+                </span>
+                <span className="font-code text-label-sm uppercase text-on-surface tabular-nums">
+                  DISINNESCHI: {defuserCount} / 2
+                </span>
+              </div>
+            </div>
+            <span className="font-display text-display-lg text-primary tabular-nums">
+              00:{String(sabotageRemainingSec).padStart(2, '0')}
+            </span>
+          </div>
+        )}
+
         {syncError && (
           <div
             role="alert"
@@ -120,74 +339,195 @@ export function HubPage({
           </div>
         )}
 
-        <div className="w-72 h-72 md:w-80 md:h-80 rounded-full bg-surface border-4 border-primary p-gutter-md flex items-center justify-center">
-          <button
-            type="button"
-            onClick={() =>
-              setNotice('Riunione di emergenza disponibile nello Sprint 4')
-            }
-            className="w-full h-full rounded-full bg-primary hover:bg-primary-hover active:bg-primary-hover text-on-primary border-2 border-outline flex flex-col items-center justify-center gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-outline-focus"
-          >
-            <Megaphone className="w-10 h-10 shrink-0" aria-hidden="true" />
-            <span className="font-display text-display-lg-mobile md:text-display-lg uppercase">
-              EMERGENZA
-            </span>
-          </button>
-        </div>
-
-        {notice && (
-          <div
-            role="status"
-            className="bg-surface border border-outline rounded px-gutter-lg py-gutter-sm"
-          >
-            <span className="font-code text-label-sm uppercase text-on-surface-variant">
-              {notice}
-            </span>
-          </div>
-        )}
-
-        {room.status === 'LOBBY' && (
-          <section
-            className="w-full max-w-3xl bg-surface border border-outline rounded-md p-gutter-md flex flex-col gap-gutter-sm"
-            aria-label="Giocatori in lobby"
-          >
-            <div className="flex items-center justify-between gap-gutter-sm">
-              <span className="font-code text-label-sm uppercase text-on-surface-variant tabular-nums">
-                GIOCATORI CONNESSI ({players.length})
-              </span>
-              {isRefreshing && (
+        {room.status === 'MEETING' ? (
+          <div className="w-full max-w-4xl flex flex-col gap-gutter-lg">
+            <section className="bg-surface border border-primary rounded-md p-gutter-xl flex flex-wrap items-center justify-between gap-gutter-lg">
+              <div className="flex flex-col gap-gutter-xs">
                 <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                  SINCRONIZZAZIONE
+                  RIUNIONE D&apos;EMERGENZA
                 </span>
-              )}
+                <h2 className="font-headline text-headline-md text-on-background">
+                  {room.meeting_reason ?? 'Discussione e voto segreto'}
+                </h2>
+                <span className="font-display text-display-lg-mobile text-on-surface tabular-nums">
+                  VOTI: {votedAliveCount} / {aliveCount}
+                </span>
+              </div>
+              <span className="font-display text-display-lg text-primary tabular-nums">
+                {formatTimer(meetingRemainingSec)}
+              </span>
+            </section>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-gutter-sm">
+              {players.map((player) => {
+                const isEliminated = player.status !== 'ALIVE';
+                const hasVoted = voterIds.has(player.id);
+                return (
+                  <div
+                    key={player.id}
+                    className={`border rounded-md p-gutter-md flex flex-col gap-gutter-xs ${
+                      isEliminated
+                        ? 'bg-background border-outline'
+                        : 'bg-surface border-outline'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-gutter-xs">
+                      <span
+                        className={`font-body text-body-md truncate ${
+                          isEliminated
+                            ? 'text-on-surface-variant line-through'
+                            : 'text-on-surface'
+                        }`}
+                      >
+                        {player.name}
+                      </span>
+                      {!isEliminated && hasVoted && (
+                        <Check
+                          className="w-4 h-4 text-success shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <span
+                      className={`font-code text-label-sm uppercase ${
+                        isEliminated
+                          ? 'text-on-surface-variant'
+                          : hasVoted
+                            ? 'text-success'
+                            : 'text-on-surface-variant'
+                      }`}
+                    >
+                      {isEliminated
+                        ? 'ELIMINATO'
+                        : hasVoted
+                          ? 'VOTATO'
+                          : 'IN ATTESA'}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
-            <div className="flex flex-wrap gap-gutter-sm">
-              {players.map((player) => (
-                <span
-                  key={player.id}
-                  className="min-h-[44px] px-gutter-md rounded border border-outline bg-background text-on-surface font-body text-body-md inline-flex items-center gap-gutter-sm"
+          </div>
+        ) : room.status === 'VOTING' ? (
+          <div className="w-full max-w-2xl flex flex-col gap-gutter-lg">
+            <section className="bg-surface border border-primary rounded-md p-gutter-xl text-center flex flex-col gap-gutter-md">
+              <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                ESITO VOTAZIONE • 00:
+                {String(
+                  Math.min(MEETING_RESULT_DURATION_SECONDS, meetingRemainingSec),
+                ).padStart(2, '0')}
+              </span>
+              <h2 className="font-display text-display-lg-mobile text-on-background">
+                {room.meeting_reason ?? votingTally.outcomeText}
+              </h2>
+            </section>
+
+            <section className="bg-surface border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              {votingResultEntries.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex items-center justify-between border-t border-outline pt-gutter-sm first:border-t-0 first:pt-0"
                 >
-                  <span
-                    className="w-2 h-2 rounded-full bg-success shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{player.name}</span>
-                  {player.is_host && (
+                  <span className="font-body text-body-md text-on-surface">
+                    {entry.name}
+                  </span>
+                  <span className="font-code text-headline-md text-on-surface tabular-nums">
+                    {entry.count}
+                  </span>
+                </div>
+              ))}
+              <div className="flex items-center justify-between border-t border-outline pt-gutter-sm">
+                <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                  SKIP
+                </span>
+                <span className="font-code text-headline-md text-on-surface-variant tabular-nums">
+                  {votingTally.skipCount}
+                </span>
+              </div>
+            </section>
+          </div>
+        ) : (
+          <>
+            <div className="w-72 h-72 md:w-80 md:h-80 rounded-full bg-surface border-4 border-primary p-gutter-md flex items-center justify-center">
+              <button
+                type="button"
+                disabled={isCallingEmergency}
+                onClick={() => void handleEmergencyClick()}
+                className={`w-full h-full rounded-full border-2 border-outline flex flex-col items-center justify-center gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-outline-focus ${
+                  canCallEmergency
+                    ? 'bg-primary hover:bg-primary-hover active:bg-primary-hover text-on-primary'
+                    : 'bg-surface-container text-on-surface-variant opacity-70'
+                }`}
+              >
+                <Megaphone className="w-10 h-10 shrink-0" aria-hidden="true" />
+                <span className="font-display text-display-lg-mobile md:text-display-lg uppercase">
+                  EMERGENZA
+                </span>
+                {room.status === 'PLAYING' && graceWaitSec > 0 && (
+                  <span className="font-code text-label-sm uppercase tabular-nums">
+                    TRA {graceWaitSec}s
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {notice && (
+              <div
+                role="status"
+                className="bg-surface border border-outline rounded px-gutter-lg py-gutter-sm"
+              >
+                <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                  {notice}
+                </span>
+              </div>
+            )}
+
+            {room.status === 'LOBBY' && (
+              <section
+                className="w-full max-w-3xl bg-surface border border-outline rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+                aria-label="Giocatori in lobby"
+              >
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <span className="font-code text-label-sm uppercase text-on-surface-variant tabular-nums">
+                    GIOCATORI CONNESSI ({players.length})
+                  </span>
+                  {isRefreshing && (
                     <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                      HOST
+                      SINCRONIZZAZIONE
                     </span>
                   )}
-                </span>
-              ))}
-            </div>
-          </section>
+                </div>
+                <div className="flex flex-wrap gap-gutter-sm">
+                  {players.map((player) => (
+                    <span
+                      key={player.id}
+                      className="min-h-[44px] px-gutter-md rounded border border-outline bg-background text-on-surface font-body text-body-md inline-flex items-center gap-gutter-sm"
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full bg-success shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{player.name}</span>
+                      {player.is_host && (
+                        <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                          HOST
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
         )}
       </main>
 
       <footer className="w-full pt-gutter-md border-t border-outline flex flex-wrap items-center justify-between gap-gutter-lg">
         <div className="flex items-center gap-gutter-md">
           <span
-            className="w-3 h-3 rounded-full bg-success shrink-0"
+            className={`w-3 h-3 rounded-full shrink-0 ${
+              isSabotageActive ? 'bg-primary' : 'bg-success'
+            }`}
             aria-hidden="true"
           />
           <span className="font-display text-display-lg-mobile uppercase text-on-background tabular-nums">
@@ -229,13 +569,26 @@ export function HubPage({
             {isTestingAudio ? 'IN RIPRODUZIONE' : 'Test Audio'}
           </button>
 
-          <div className="min-h-[56px] bg-surface border border-outline rounded px-gutter-lg py-gutter-sm flex items-center gap-gutter-sm">
-            <ShieldCheck
-              className="w-5 h-5 text-success shrink-0"
-              aria-hidden="true"
-            />
-            <span className="font-code text-label-lg uppercase text-on-surface">
-              NESSUN SABOTAGGIO
+          <div
+            className={`min-h-[56px] bg-surface border rounded px-gutter-lg py-gutter-sm flex items-center gap-gutter-sm ${
+              isSabotageActive ? 'border-primary' : 'border-outline'
+            }`}
+          >
+            {isSabotageActive ? (
+              <ShieldAlert
+                className="w-5 h-5 text-primary shrink-0"
+                aria-hidden="true"
+              />
+            ) : (
+              <ShieldCheck
+                className="w-5 h-5 text-success shrink-0"
+                aria-hidden="true"
+              />
+            )}
+            <span className="font-code text-label-lg uppercase text-on-surface tabular-nums">
+              {isSabotageActive
+                ? `SABOTAGGIO: 00:${String(sabotageRemainingSec).padStart(2, '0')}`
+                : 'NESSUN SABOTAGGIO'}
             </span>
           </div>
         </div>

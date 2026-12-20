@@ -3,6 +3,12 @@ interface WindowWithWebkitAudio extends Window {
 }
 
 let sharedAudioContext: AudioContext | null = null;
+let sirenLoopTimer: number | null = null;
+let activeLoopNodes: {
+  oscillator: OscillatorNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
+} | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') {
@@ -101,6 +107,132 @@ export async function playSynthesizedSiren(durationMs = 1800): Promise<void> {
 
     oscillator.start(now);
     oscillator.stop(now + durationSec + 0.02);
+  } catch {
+    // Ignore audio errors when device denies playback
+  }
+}
+
+export function stopSirenLoop(): void {
+  if (sirenLoopTimer !== null) {
+    window.clearInterval(sirenLoopTimer);
+    sirenLoopTimer = null;
+  }
+
+  if (activeLoopNodes) {
+    try {
+      activeLoopNodes.oscillator.stop();
+    } catch {
+      // Already stopped
+    }
+    try {
+      activeLoopNodes.oscillator.disconnect();
+      activeLoopNodes.filter.disconnect();
+      activeLoopNodes.gain.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+    activeLoopNodes = null;
+  }
+}
+
+export async function startSirenLoop(): Promise<void> {
+  if (activeLoopNodes || sirenLoopTimer !== null) {
+    return;
+  }
+
+  const ctx = getAudioContext();
+  if (!ctx) {
+    return;
+  }
+
+  try {
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+
+    const now = ctx.currentTime;
+    const oscillator = ctx.createOscillator();
+    oscillator.type = 'sawtooth';
+    oscillator.frequency.setValueAtTime(420, now);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1100, now);
+    filter.Q.setValueAtTime(1.5, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.1);
+
+    oscillator.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    oscillator.start(now);
+
+    activeLoopNodes = { oscillator, filter, gain };
+
+    let rising = true;
+    const sweep = () => {
+      if (!activeLoopNodes) {
+        return;
+      }
+      const t = ctx.currentTime;
+      const target = rising ? 780 : 420;
+      rising = !rising;
+      activeLoopNodes.oscillator.frequency.cancelScheduledValues(t);
+      activeLoopNodes.oscillator.frequency.setValueAtTime(
+        activeLoopNodes.oscillator.frequency.value,
+        t,
+      );
+      activeLoopNodes.oscillator.frequency.linearRampToValueAtTime(target, t + 0.65);
+    };
+
+    sweep();
+    sirenLoopTimer = window.setInterval(sweep, 700);
+  } catch {
+    stopSirenLoop();
+  }
+}
+
+export async function playMeetingAlarm(): Promise<void> {
+  const ctx = getAudioContext();
+  if (!ctx) {
+    return;
+  }
+
+  try {
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+
+    const now = ctx.currentTime;
+    const tones = [
+      { start: 0, end: 0.28, freq: 580 },
+      { start: 0.36, end: 0.72, freq: 440 },
+    ];
+
+    for (const tone of tones) {
+      const oscillator = ctx.createOscillator();
+      oscillator.type = 'triangle';
+      oscillator.frequency.setValueAtTime(tone.freq, now + tone.start);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now + tone.start);
+      gain.gain.exponentialRampToValueAtTime(0.25, now + tone.start + 0.03);
+      gain.gain.setValueAtTime(0.25, now + tone.end - 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.end);
+
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+
+      oscillator.onended = () => {
+        oscillator.disconnect();
+        gain.disconnect();
+      };
+
+      oscillator.start(now + tone.start);
+      oscillator.stop(now + tone.end + 0.02);
+    }
   } catch {
     // Ignore audio errors when device denies playback
   }

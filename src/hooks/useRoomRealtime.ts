@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchRoomSnapshot, normalizeRoom } from '@/lib/roomService';
 import { supabase } from '@/lib/supabase';
-import type { Player, Room, SessionMode, Task } from '@/types';
+import type { Player, Room, SessionMode, Task, Vote } from '@/types';
 
 interface UseRoomRealtimeParams {
   roomCode: string | null;
@@ -10,6 +10,7 @@ interface UseRoomRealtimeParams {
   initialRoom: Room | null;
   initialPlayers: Player[];
   initialTasks: Task[];
+  initialVotes: Vote[];
   onRoomClosed: (message: string) => void;
   onKicked: () => void;
 }
@@ -18,11 +19,13 @@ interface UseRoomRealtimeResult {
   room: Room | null;
   players: Player[];
   tasks: Task[];
+  votes: Vote[];
   isRefreshing: boolean;
   syncError: string | null;
   setRoom: React.Dispatch<React.SetStateAction<Room | null>>;
   setPlayers: React.Dispatch<React.SetStateAction<Player[]>>;
   setTasks: React.Dispatch<React.SetStateAction<Task[]>>;
+  setVotes: React.Dispatch<React.SetStateAction<Vote[]>>;
   refreshSnapshot: () => Promise<void>;
 }
 
@@ -40,7 +43,7 @@ function sortPlayersByJoinTime(list: Player[]): Player[] {
   });
 }
 
-function sortTasksById(list: Task[]): Task[] {
+function sortById<T extends { id: string }>(list: T[]): T[] {
   return [...list].sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -51,6 +54,7 @@ export function useRoomRealtime({
   initialRoom,
   initialPlayers,
   initialTasks,
+  initialVotes,
   onRoomClosed,
   onKicked,
 }: UseRoomRealtimeParams): UseRoomRealtimeResult {
@@ -58,7 +62,8 @@ export function useRoomRealtime({
   const [players, setPlayers] = useState<Player[]>(() =>
     sortPlayersByJoinTime(initialPlayers),
   );
-  const [tasks, setTasks] = useState<Task[]>(() => sortTasksById(initialTasks));
+  const [tasks, setTasks] = useState<Task[]>(() => sortById(initialTasks));
+  const [votes, setVotes] = useState<Vote[]>(() => sortById(initialVotes));
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [reconnectNonce, setReconnectNonce] = useState(0);
@@ -84,10 +89,11 @@ export function useRoomRealtime({
   useEffect(() => {
     setRoom(initialRoom);
     setPlayers(sortPlayersByJoinTime(initialPlayers));
-    setTasks(sortTasksById(initialTasks));
+    setTasks(sortById(initialTasks));
+    setVotes(sortById(initialVotes));
     setSyncError(null);
     lastRoomStatusRef.current = initialRoom?.status ?? null;
-  }, [initialRoom, initialPlayers, initialTasks]);
+  }, [initialRoom, initialPlayers, initialTasks, initialVotes]);
 
   const refreshSnapshot = useCallback(async () => {
     if (!roomCode || !supabase) {
@@ -123,7 +129,8 @@ export function useRoomRealtime({
       lastRoomStatusRef.current = snapshot.room.status;
       setRoom(snapshot.room);
       setPlayers(sortPlayersByJoinTime(snapshot.players));
-      setTasks(sortTasksById(snapshot.tasks));
+      setTasks(sortById(snapshot.tasks));
+      setVotes(sortById(snapshot.votes));
       setSyncError(null);
     } catch (err) {
       console.error('[AmongOlo:Realtime] Errore refresh snapshot:', err);
@@ -148,7 +155,7 @@ export function useRoomRealtime({
   const roomStatus = room?.status ?? null;
 
   useEffect(() => {
-    if (!roomId || (roomStatus !== 'REVEAL' && roomStatus !== 'PLAYING')) {
+    if (!roomId || roomStatus === 'LOBBY') {
       return;
     }
     void refreshSnapshot();
@@ -273,7 +280,44 @@ export function useRoomRealtime({
             const next = exists
               ? prev.map((t) => (t.id === record.id ? record : t))
               : [...prev, record];
-            return sortTasksById(next);
+            return sortById(next);
+          });
+        },
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'votes',
+          filter: `room_id=eq.${roomId}`,
+        },
+        (payload) => {
+          if (!mountedRef.current) {
+            return;
+          }
+
+          if (payload.eventType === 'DELETE') {
+            const deletedId = (payload.old as Partial<Vote> | null)?.id;
+            if (!deletedId) {
+              void refreshSnapshot();
+              return;
+            }
+            setVotes((prev) => prev.filter((v) => v.id !== deletedId));
+            return;
+          }
+
+          const record = payload.new as Vote | undefined;
+          if (!record || !record.id) {
+            return;
+          }
+
+          setVotes((prev) => {
+            const exists = prev.some((v) => v.id === record.id);
+            const next = exists
+              ? prev.map((v) => (v.id === record.id ? record : v))
+              : [...prev, record];
+            return sortById(next);
           });
         },
       )
@@ -324,11 +368,13 @@ export function useRoomRealtime({
     room,
     players,
     tasks,
+    votes,
     isRefreshing,
     syncError,
     setRoom,
     setPlayers,
     setTasks,
+    setVotes,
     refreshSnapshot,
   };
 }

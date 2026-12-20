@@ -1,7 +1,10 @@
+import { evaluateVictory, tallyMeetingVotes } from '@/lib/gameRules';
 import { requireSupabase } from '@/lib/supabase';
 import {
   DEFAULT_ROOM_SETTINGS,
+  MEETING_RESULT_DURATION_SECONDS,
   MIN_PLAYERS_TO_START,
+  SABOTAGE_DURATION_SECONDS,
   TASK_MINIGAME_CATALOG,
   normalizeRoomSettings,
   type Player,
@@ -9,6 +12,7 @@ import {
   type RoomSettings,
   type RoomStatus,
   type Task,
+  type Vote,
 } from '@/types';
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -18,6 +22,7 @@ export interface RoomSnapshot {
   room: Room;
   players: Player[];
   tasks: Task[];
+  votes: Vote[];
 }
 
 function randomInt(maxExclusive: number): number {
@@ -147,6 +152,22 @@ export async function fetchTasksByRoomId(roomId: string): Promise<Task[]> {
   return (data ?? []) as Task[];
 }
 
+export async function fetchVotesByRoomId(roomId: string): Promise<Vote[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('votes')
+    .select('*')
+    .eq('room_id', roomId)
+    .order('id', { ascending: true });
+
+  if (error) {
+    console.error('[AmongOlo:fetchVotesByRoomId] Errore Supabase:', error);
+    throw new Error(`Errore lettura voti: ${error.message}`);
+  }
+
+  return (data ?? []) as Vote[];
+}
+
 export async function fetchRoomSnapshot(code: string): Promise<RoomSnapshot | null> {
   const room = await fetchRoomByCode(code);
   if (!room) {
@@ -154,11 +175,12 @@ export async function fetchRoomSnapshot(code: string): Promise<RoomSnapshot | nu
   }
 
   try {
-    const [players, tasks] = await Promise.all([
+    const [players, tasks, votes] = await Promise.all([
       fetchPlayersByRoomId(room.id),
       fetchTasksByRoomId(room.id),
+      fetchVotesByRoomId(room.id),
     ]);
-    return { room, players, tasks };
+    return { room, players, tasks, votes };
   } catch (err) {
     console.error('[AmongOlo:fetchRoomSnapshot] Errore lettura snapshot:', err);
     throw err;
@@ -228,7 +250,7 @@ export async function createRoomWithHost(
   }
 
   const players = await fetchPlayersByRoomId(createdRoom.id);
-  return { room: createdRoom, players, tasks: [] };
+  return { room: createdRoom, players, tasks: [], votes: [] };
 }
 
 export async function joinRoomAsPlayer(
@@ -252,7 +274,7 @@ export async function joinRoomAsPlayer(
     throw new Error('Stanza non trovata');
   }
 
-  const { room, players, tasks } = snapshot;
+  const { room, players, tasks, votes } = snapshot;
   const existingPlayer = players.find((p) => p.id === playerId);
 
   if (existingPlayer) {
@@ -267,7 +289,7 @@ export async function joinRoomAsPlayer(
         throw new Error(`Errore aggiornamento nickname: ${updateError.message}`);
       }
       const updatedPlayers = await fetchPlayersByRoomId(room.id);
-      return { room, players: updatedPlayers, tasks };
+      return { room, players: updatedPlayers, tasks, votes };
     }
     return snapshot;
   }
@@ -295,7 +317,7 @@ export async function joinRoomAsPlayer(
   }
 
   const updatedPlayers = await fetchPlayersByRoomId(room.id);
-  return { room, players: updatedPlayers, tasks };
+  return { room, players: updatedPlayers, tasks, votes };
 }
 
 export async function joinRoomAsHub(code: string): Promise<RoomSnapshot> {
@@ -602,6 +624,7 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
     room: normalizeRoom(updatedRoomData as Room),
     players: updatedPlayers,
     tasks: sortedTasks,
+    votes: [],
   };
 }
 
@@ -688,7 +711,57 @@ export async function resetRoomToLobby(roomId: string): Promise<RoomSnapshot> {
     room: normalizeRoom(roomData as Room),
     players,
     tasks: [],
+    votes: [],
   };
+}
+
+export async function checkAndApplyVictory(roomId: string): Promise<Room | null> {
+  const client = requireSupabase();
+  const { data: roomData, error: roomError } = await client
+    .from('rooms')
+    .select('*')
+    .eq('id', roomId)
+    .maybeSingle();
+
+  if (roomError || !roomData) {
+    return null;
+  }
+
+  const room = normalizeRoom(roomData as Room);
+  if (room.status !== 'PLAYING' && room.status !== 'VOTING') {
+    return null;
+  }
+
+  const [players, tasks] = await Promise.all([
+    fetchPlayersByRoomId(roomId),
+    fetchTasksByRoomId(roomId),
+  ]);
+
+  const result = evaluateVictory(players, tasks);
+  if (!result) {
+    return null;
+  }
+
+  const { data: endedData, error: endedError } = await client
+    .from('rooms')
+    .update({
+      status: 'ENDED',
+      winner: result.winner,
+      win_reason: result.reason,
+      sabotage_ends_at: null,
+      sabotage_defusers: [],
+    })
+    .eq('id', roomId)
+    .in('status', ['PLAYING', 'VOTING'])
+    .select('*')
+    .maybeSingle();
+
+  if (endedError) {
+    console.error('[AmongOlo:checkAndApplyVictory] Errore Supabase:', endedError);
+    return null;
+  }
+
+  return endedData ? normalizeRoom(endedData as Room) : null;
 }
 
 export async function completeTask(
@@ -711,7 +784,12 @@ export async function completeTask(
     );
   }
 
-  return data as Task;
+  const updated = data as Task;
+  if (!updated.is_fake) {
+    void checkAndApplyVictory(roomId);
+  }
+
+  return updated;
 }
 
 export async function markPlayerAsBody(
@@ -733,6 +811,7 @@ export async function markPlayerAsBody(
     );
   }
 
+  void checkAndApplyVictory(roomId);
   return data as Player;
 }
 
@@ -756,4 +835,361 @@ export async function recordImpostorKill(
   }
 
   return data as Player;
+}
+
+export async function startSabotage(roomId: string): Promise<Room> {
+  const client = requireSupabase();
+  const endsAt = new Date(Date.now() + SABOTAGE_DURATION_SECONDS * 1000).toISOString();
+
+  const { data, error } = await client
+    .from('rooms')
+    .update({
+      sabotage_ends_at: endsAt,
+      sabotage_defusers: [],
+    })
+    .eq('id', roomId)
+    .eq('status', 'PLAYING')
+    .is('sabotage_ends_at', null)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    console.error('[AmongOlo:startSabotage] Errore Supabase:', error);
+    throw new Error(
+      `Errore avvio sabotaggio: ${error?.message ?? 'Sabotaggio già attivo o round terminato'}`,
+    );
+  }
+
+  return normalizeRoom(data as Room);
+}
+
+export async function toggleSabotageDefuser(
+  roomId: string,
+  playerId: string,
+): Promise<Room> {
+  const client = requireSupabase();
+
+  const [{ data: roomData, error: roomError }, players] = await Promise.all([
+    client.from('rooms').select('*').eq('id', roomId).single(),
+    fetchPlayersByRoomId(roomId),
+  ]);
+
+  if (roomError || !roomData) {
+    console.error('[AmongOlo:toggleSabotageDefuser] Errore lettura stanza:', roomError);
+    throw new Error(
+      `Errore lettura sabotaggio: ${roomError?.message ?? 'Stanza non trovata'}`,
+    );
+  }
+
+  const freshRoom = normalizeRoom(roomData as Room);
+  if (!freshRoom.sabotage_ends_at || freshRoom.status !== 'PLAYING') {
+    return freshRoom;
+  }
+
+  const aliveCrewIds = new Set(
+    players
+      .filter((p) => p.role === 'CREW' && p.status === 'ALIVE')
+      .map((p) => p.id),
+  );
+
+  const currentValid = freshRoom.sabotage_defusers.filter((id) =>
+    aliveCrewIds.has(id),
+  );
+  const alreadyIn = currentValid.includes(playerId);
+  const nextDefusers = alreadyIn
+    ? currentValid.filter((id) => id !== playerId)
+    : aliveCrewIds.has(playerId)
+      ? [...currentValid, playerId]
+      : currentValid;
+
+  const isDefused = nextDefusers.length >= 2;
+  const updatePayload = isDefused
+    ? { sabotage_ends_at: null, sabotage_defusers: [] }
+    : { sabotage_defusers: nextDefusers };
+
+  const { data: updatedData, error: updateError } = await client
+    .from('rooms')
+    .update(updatePayload)
+    .eq('id', roomId)
+    .eq('status', 'PLAYING')
+    .select('*')
+    .maybeSingle();
+
+  if (updateError) {
+    console.error('[AmongOlo:toggleSabotageDefuser] Errore update:', updateError);
+    throw new Error(`Errore disinnesco sabotaggio: ${updateError.message}`);
+  }
+
+  return updatedData ? normalizeRoom(updatedData as Room) : freshRoom;
+}
+
+export async function endMatchBySabotage(roomId: string): Promise<Room | null> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('rooms')
+    .update({
+      status: 'ENDED',
+      winner: 'IMPOSTORS',
+      win_reason: 'Sabotaggio riuscito',
+      sabotage_ends_at: null,
+      sabotage_defusers: [],
+    })
+    .eq('id', roomId)
+    .eq('status', 'PLAYING')
+    .not('sabotage_ends_at', 'is', null)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    console.error('[AmongOlo:endMatchBySabotage] Errore Supabase:', error);
+    return null;
+  }
+
+  return data ? normalizeRoom(data as Room) : null;
+}
+
+export async function callMeeting(params: {
+  roomId: string;
+  reason: string;
+  isEmergency: boolean;
+  callerPlayerId?: string;
+}): Promise<RoomSnapshot | null> {
+  const client = requireSupabase();
+  const { data: roomData, error: roomError } = await client
+    .from('rooms')
+    .select('*')
+    .eq('id', params.roomId)
+    .single();
+
+  if (roomError || !roomData) {
+    console.error('[AmongOlo:callMeeting] Errore lettura stanza:', roomError);
+    throw new Error(
+      `Errore lettura stanza: ${roomError?.message ?? 'Risposta vuota'}`,
+    );
+  }
+
+  const freshRoom = normalizeRoom(roomData as Room);
+  if (freshRoom.status !== 'PLAYING') {
+    return null;
+  }
+
+  const safeSettings = normalizeRoomSettings(freshRoom.settings);
+  const meetingDurationMs = Math.max(30, safeSettings.meetingTime) * 1000;
+  const meetingEndsAt = new Date(Date.now() + meetingDurationMs).toISOString();
+  const nextMeetingCount = freshRoom.meeting_count + 1;
+
+  // Guard update on status='PLAYING' so two simultaneous calls don't double-increment meeting_count
+  const { data: updatedRoomData, error: updateRoomError } = await client
+    .from('rooms')
+    .update({
+      status: 'MEETING',
+      meeting_count: nextMeetingCount,
+      meeting_reason: params.reason,
+      meeting_ends_at: meetingEndsAt,
+      sabotage_ends_at: null,
+      sabotage_defusers: [],
+    })
+    .eq('id', params.roomId)
+    .eq('status', 'PLAYING')
+    .select('*')
+    .maybeSingle();
+
+  if (updateRoomError) {
+    console.error('[AmongOlo:callMeeting] Errore avvio riunione:', updateRoomError);
+    throw new Error(`Errore avvio riunione: ${updateRoomError.message}`);
+  }
+
+  if (!updatedRoomData) {
+    return null;
+  }
+
+  const { error: bodyToGhostError } = await client
+    .from('players')
+    .update({ status: 'GHOST' })
+    .eq('room_id', params.roomId)
+    .eq('status', 'BODY');
+
+  if (bodyToGhostError) {
+    console.error('[AmongOlo:callMeeting] Errore BODY->GHOST:', bodyToGhostError);
+  }
+
+  if (params.isEmergency && params.callerPlayerId) {
+    const { error: emergencyFlagError } = await client
+      .from('players')
+      .update({ emergency_used: true })
+      .eq('id', params.callerPlayerId)
+      .eq('room_id', params.roomId);
+
+    if (emergencyFlagError) {
+      console.error(
+        '[AmongOlo:callMeeting] Errore emergency_used:',
+        emergencyFlagError,
+      );
+    }
+  }
+
+  const [players, tasks, votes] = await Promise.all([
+    fetchPlayersByRoomId(params.roomId),
+    fetchTasksByRoomId(params.roomId),
+    fetchVotesByRoomId(params.roomId),
+  ]);
+
+  return {
+    room: normalizeRoom(updatedRoomData as Room),
+    players,
+    tasks,
+    votes,
+  };
+}
+
+export async function castVote(
+  roomId: string,
+  meetingCount: number,
+  voterId: string,
+  targetId: string | null,
+): Promise<Vote> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('votes')
+    .upsert(
+      {
+        room_id: roomId,
+        meeting_count: meetingCount,
+        voter_id: voterId,
+        target_id: targetId,
+      },
+      { onConflict: 'room_id,meeting_count,voter_id' },
+    )
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    console.error('[AmongOlo:castVote] Errore Supabase:', error);
+    throw new Error(
+      `Errore invio voto: ${error?.message ?? 'Risposta vuota'}`,
+    );
+  }
+
+  return data as Vote;
+}
+
+export async function resolveMeetingVotes(
+  roomId: string,
+  expectedMeetingCount: number,
+): Promise<Room | null> {
+  const client = requireSupabase();
+  const [{ data: roomData, error: roomError }, players, votes] =
+    await Promise.all([
+      client.from('rooms').select('*').eq('id', roomId).single(),
+      fetchPlayersByRoomId(roomId),
+      fetchVotesByRoomId(roomId),
+    ]);
+
+  if (roomError || !roomData) {
+    console.error('[AmongOlo:resolveMeetingVotes] Errore lettura stanza:', roomError);
+    return null;
+  }
+
+  const freshRoom = normalizeRoom(roomData as Room);
+  if (
+    freshRoom.status !== 'MEETING' ||
+    freshRoom.meeting_count !== expectedMeetingCount
+  ) {
+    return null;
+  }
+
+  const tally = tallyMeetingVotes(votes, players, expectedMeetingCount);
+  const resultEndsAt = new Date(
+    Date.now() + MEETING_RESULT_DURATION_SECONDS * 1000,
+  ).toISOString();
+
+  // Transition room first with strict guard against duplicate tallying
+  const { data: updatedRoomData, error: updateRoomError } = await client
+    .from('rooms')
+    .update({
+      status: 'VOTING',
+      meeting_reason: tally.outcomeText,
+      meeting_ends_at: resultEndsAt,
+    })
+    .eq('id', roomId)
+    .eq('status', 'MEETING')
+    .eq('meeting_count', expectedMeetingCount)
+    .select('*')
+    .maybeSingle();
+
+  if (updateRoomError) {
+    console.error('[AmongOlo:resolveMeetingVotes] Errore update room:', updateRoomError);
+    return null;
+  }
+
+  if (!updatedRoomData) {
+    return null;
+  }
+
+  if (tally.ejectedPlayer) {
+    const { error: ejectError } = await client
+      .from('players')
+      .update({ status: 'GHOST' })
+      .eq('id', tally.ejectedPlayer.id)
+      .eq('room_id', roomId);
+
+    if (ejectError) {
+      console.error('[AmongOlo:resolveMeetingVotes] Errore espulsione:', ejectError);
+    }
+  }
+
+  return normalizeRoom(updatedRoomData as Room);
+}
+
+export async function finishMeetingResult(roomId: string): Promise<Room | null> {
+  const client = requireSupabase();
+  const [{ data: roomData, error: roomError }, players, tasks] =
+    await Promise.all([
+      client.from('rooms').select('*').eq('id', roomId).single(),
+      fetchPlayersByRoomId(roomId),
+      fetchTasksByRoomId(roomId),
+    ]);
+
+  if (roomError || !roomData) {
+    console.error('[AmongOlo:finishMeetingResult] Errore lettura stanza:', roomError);
+    return null;
+  }
+
+  const freshRoom = normalizeRoom(roomData as Room);
+  if (freshRoom.status !== 'VOTING') {
+    return null;
+  }
+
+  const victory = evaluateVictory(players, tasks);
+  const updatePayload = victory
+    ? {
+        status: 'ENDED' as const,
+        winner: victory.winner,
+        win_reason: victory.reason,
+        sabotage_ends_at: null,
+        sabotage_defusers: [],
+      }
+    : {
+        status: 'PLAYING' as const,
+        round_started_at: new Date().toISOString(),
+        meeting_reason: null,
+        meeting_ends_at: null,
+        sabotage_ends_at: null,
+        sabotage_defusers: [],
+      };
+
+  const { data: updatedData, error: updateError } = await client
+    .from('rooms')
+    .update(updatePayload)
+    .eq('id', roomId)
+    .eq('status', 'VOTING')
+    .select('*')
+    .maybeSingle();
+
+  if (updateError) {
+    console.error('[AmongOlo:finishMeetingResult] Errore update room:', updateError);
+    return null;
+  }
+
+  return updatedData ? normalizeRoom(updatedData as Room) : null;
 }
