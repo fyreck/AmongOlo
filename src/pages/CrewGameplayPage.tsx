@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Circle } from 'lucide-react';
 import { HostResetButton } from '@/components/game/HostResetButton';
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
-import { Button } from '@/components/ui/Button';
+import { TaskMinigameModal } from '@/components/minigames/TaskMinigameModal';
 import {
-  completeTask,
   markPlayerAsBody,
   type RoomSnapshot,
 } from '@/lib/roomService';
@@ -32,7 +31,6 @@ export function CrewGameplayPage({
   onResetToLobby,
 }: CrewGameplayPageProps) {
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-  const [isCompleting, setIsCompleting] = useState(false);
   const [isMarkingDead, setIsMarkingDead] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -112,26 +110,6 @@ export function CrewGameplayPage({
     };
 
     holdRafRef.current = window.requestAnimationFrame(step);
-  };
-
-  const handleCompleteSelectedTask = async () => {
-    if (!selectedTask || selectedTask.completed || isCompleting) {
-      return;
-    }
-
-    setError(null);
-    setIsCompleting(true);
-    try {
-      const updated = await completeTask(selectedTask.id, room.id);
-      onTaskUpdated(updated);
-      setSelectedTask(null);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Errore completamento task',
-      );
-    } finally {
-      setIsCompleting(false);
-    }
   };
 
   if (playerStatus === 'BODY') {
@@ -331,49 +309,12 @@ export function CrewGameplayPage({
         </footer>
       )}
 
-      {selectedTask && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="task-modal-title"
-          className="fixed inset-0 z-30 bg-background flex items-center justify-center px-page-margin"
-        >
-          <div className="w-full max-w-md bg-surface border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-lg">
-            <header className="flex flex-col gap-gutter-xs">
-              <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                {selectedTask.location}
-              </span>
-              <h2
-                id="task-modal-title"
-                className="font-headline text-headline-md text-on-surface"
-              >
-                {selectedTask.title}
-              </h2>
-            </header>
-
-            <p className="font-code text-label-sm uppercase text-on-surface-variant bg-background border border-outline rounded p-gutter-md">
-              MINIGIOCO: {selectedTask.minigame} • SPRINT 3
-            </p>
-
-            <div className="flex flex-col gap-gutter-sm">
-              <Button
-                variant="primary"
-                disabled={isCompleting}
-                onClick={() => void handleCompleteSelectedTask()}
-              >
-                {isCompleting ? 'SALVATAGGIO' : 'COMPLETA (TEST)'}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={isCompleting}
-                onClick={() => setSelectedTask(null)}
-              >
-                CHIUDI
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <TaskMinigameModal
+        task={selectedTask}
+        roomId={room.id}
+        onTaskCompleted={onTaskUpdated}
+        onClose={() => setSelectedTask(null)}
+      />
     </div>
   );
 }

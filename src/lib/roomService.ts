@@ -43,6 +43,36 @@ function shuffleArray<T>(items: readonly T[]): T[] {
   return result;
 }
 
+function pickDistinctRooms(rooms: readonly string[], count: number): string[] {
+  const seen = new Set<string>();
+  const uniquePool: string[] = [];
+
+  for (const room of rooms) {
+    const trimmed = room.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed && !seen.has(key)) {
+      seen.add(key);
+      uniquePool.push(trimmed);
+    }
+  }
+
+  const basePool =
+    uniquePool.length > 0 ? uniquePool : [...DEFAULT_ROOM_SETTINGS.rooms];
+  const result: string[] = [];
+
+  while (result.length < count) {
+    const batch = shuffleArray(basePool);
+    for (const item of batch) {
+      if (result.length >= count) {
+        break;
+      }
+      result.push(item);
+    }
+  }
+
+  return result;
+}
+
 export function generateRoomCode(): string {
   const bytes = new Uint8Array(4);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -488,11 +518,11 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
 
   for (const player of players) {
     const isFake = impostorSet.has(player.id);
-    const shuffledRooms = shuffleArray(availableRooms);
+    const assignedRooms = pickDistinctRooms(availableRooms, tasksPerPlayer);
     const shuffledMinigames = shuffleArray(TASK_MINIGAME_CATALOG);
 
     for (let i = 0; i < tasksPerPlayer; i += 1) {
-      const location = shuffledRooms[i % shuffledRooms.length];
+      const location = assignedRooms[i];
       const spec = shuffledMinigames[i % shuffledMinigames.length];
       tasksToInsert.push({
         room_id: freshRoom.id,

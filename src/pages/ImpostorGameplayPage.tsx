@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Crosshair, Lock, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Circle, Crosshair, Lock, Zap } from 'lucide-react';
 import { HostResetButton } from '@/components/game/HostResetButton';
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
+import { TaskMinigameModal } from '@/components/minigames/TaskMinigameModal';
 import {
   recordImpostorKill,
   type RoomSnapshot,
@@ -13,6 +14,7 @@ interface ImpostorGameplayPageProps {
   players: Player[];
   tasks: Task[];
   playerId: string;
+  onTaskUpdated: (updated: Task) => void;
   onPlayerUpdated: (updated: Player) => void;
   onResetToLobby: (snapshot: RoomSnapshot) => void;
 }
@@ -58,10 +60,12 @@ export function ImpostorGameplayPage({
   players,
   tasks,
   playerId,
+  onTaskUpdated,
   onPlayerUpdated,
   onResetToLobby,
 }: ImpostorGameplayPageProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [isRecordingKill, setIsRecordingKill] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -258,21 +262,52 @@ export function ImpostorGameplayPage({
           <h2 className="font-code text-label-sm uppercase text-on-surface-variant">
             TASK ESCA
           </h2>
-          <div className="bg-surface border border-outline rounded p-gutter-md flex flex-col gap-gutter-sm">
-            {fakeTasks.map((task, idx) => (
-              <div key={task.id} className="flex flex-col gap-gutter-sm">
-                {idx > 0 && (
-                  <div className="w-full border-t border-outline" role="separator" />
-                )}
-                <div className="flex items-center justify-between gap-gutter-sm">
+          <div className="flex flex-col gap-gutter-sm">
+            {fakeTasks.map((task) => (
+              <button
+                key={task.id}
+                type="button"
+                disabled={task.completed}
+                onClick={() => {
+                  setError(null);
+                  setNotice(null);
+                  setSelectedTask(task);
+                }}
+                className={`min-h-[56px] w-full text-left bg-surface border border-outline rounded p-gutter-md flex items-center justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
+                  task.completed
+                    ? 'cursor-default'
+                    : 'hover:bg-surface-container active:bg-surface-container'
+                }`}
+              >
+                <div className="flex flex-col gap-gutter-xs min-w-0">
                   <span className="font-code text-label-sm uppercase text-on-surface-variant">
                     {task.location}
                   </span>
-                  <span className="font-body text-body-md text-on-surface-variant text-right">
+                  <span
+                    className={`font-body text-body-md text-on-surface-variant ${
+                      task.completed ? 'line-through' : ''
+                    }`}
+                  >
                     {task.title}
                   </span>
                 </div>
-              </div>
+
+                {task.completed ? (
+                  <div
+                    className="w-8 h-8 rounded bg-success text-on-success flex items-center justify-center shrink-0"
+                    aria-label="Completata"
+                  >
+                    <Check className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                ) : (
+                  <div
+                    className="w-8 h-8 rounded bg-surface-container border border-outline text-on-surface-variant flex items-center justify-center shrink-0"
+                    aria-label="Apri mini-gioco"
+                  >
+                    <Circle className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                )}
+              </button>
             ))}
           </div>
         </section>
@@ -293,6 +328,12 @@ export function ImpostorGameplayPage({
           </button>
         </div>
       </footer>
+      <TaskMinigameModal
+        task={selectedTask}
+        roomId={room.id}
+        onTaskCompleted={onTaskUpdated}
+        onClose={() => setSelectedTask(null)}
+      />
     </div>
   );
 }

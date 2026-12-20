@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, X } from 'lucide-react';
+import { HoldMinigame } from '@/components/minigames/HoldMinigame';
+import { SequenceMinigame } from '@/components/minigames/SequenceMinigame';
+import { TimingMinigame } from '@/components/minigames/TimingMinigame';
+import { WiresMinigame } from '@/components/minigames/WiresMinigame';
+import { completeTask } from '@/lib/roomService';
+import type { Task } from '@/types';
+
+interface TaskMinigameModalProps {
+  task: Task | null;
+  roomId: string;
+  onTaskCompleted: (updated: Task) => void;
+  onClose: () => void;
+}
+
+export function TaskMinigameModal({
+  task,
+  roomId,
+  onTaskCompleted,
+  onClose,
+}: TaskMinigameModalProps) {
+  const [isCompleted, setIsCompleted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const completingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setIsCompleted(false);
+    setError(null);
+    completingRef.current = false;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, [task?.id]);
+
+  const handleComplete = useCallback(() => {
+    if (!task || completingRef.current) {
+      return;
+    }
+    completingRef.current = true;
+    setIsCompleted(true);
+    setError(null);
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(80);
+    }
+
+    const taskId = task.id;
+
+    void completeTask(taskId, roomId)
+      .then((updated) => {
+        if (!mountedRef.current) {
+          return;
+        }
+        onTaskCompleted(updated);
+      })
+      .catch((err) => {
+        if (!mountedRef.current) {
+          return;
+        }
+        console.error('[AmongOlo:TaskMinigameModal] Errore completamento:', err);
+        setError(
+          err instanceof Error ? err.message : 'Errore salvataggio task',
+        );
+      });
+
+    closeTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) {
+        onClose();
+      }
+    }, 500);
+  }, [onClose, onTaskCompleted, roomId, task]);
+
+  if (!task) {
+    return null;
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="minigame-modal-title"
+      className="fixed inset-0 z-30 bg-background select-none flex flex-col"
+    >
+      <header className="w-full max-w-md mx-auto px-page-margin pt-gutter-lg pb-gutter-md border-b border-outline flex items-center justify-between gap-gutter-md">
+        <div className="flex flex-col gap-gutter-xs min-w-0">
+          <span className="font-code text-label-sm uppercase text-on-surface-variant truncate">
+            {task.location}
+          </span>
+          <h2
+            id="minigame-modal-title"
+            className="font-headline text-headline-md text-on-surface truncate"
+          >
+            {task.title}
+          </h2>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="min-h-[44px] px-gutter-md bg-surface hover:bg-surface-container border border-outline rounded font-code text-label-sm uppercase text-on-surface flex items-center gap-gutter-xs shrink-0 transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus"
+        >
+          <X className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>CHIUDI</span>
+        </button>
+      </header>
+
+      <main className="flex-1 w-full max-w-md mx-auto px-page-margin py-gutter-xl flex flex-col items-center justify-center gap-gutter-lg overflow-y-auto">
+        {error && (
+          <div
+            role="alert"
+            className="w-full bg-surface border border-primary rounded p-gutter-md flex items-start gap-gutter-sm"
+          >
+            <AlertTriangle
+              className="w-5 h-5 text-primary shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <span className="font-body text-body-md text-on-surface">
+              {error}
+            </span>
+          </div>
+        )}
+
+        {isCompleted ? (
+          <div className="w-full bg-surface border border-success rounded-md p-gutter-xl flex flex-col items-center text-center gap-gutter-md">
+            <div className="w-16 h-16 rounded-full bg-success text-on-success flex items-center justify-center">
+              <Check className="w-8 h-8" aria-hidden="true" />
+            </div>
+            <span className="font-code text-label-lg uppercase text-success">
+              MISSIONE COMPLETATA
+            </span>
+          </div>
+        ) : task.minigame === 'WIRES' ? (
+          <WiresMinigame key={task.id} onComplete={handleComplete} />
+        ) : task.minigame === 'TIMING' ? (
+          <TimingMinigame key={task.id} onComplete={handleComplete} />
+        ) : task.minigame === 'SEQUENCE' ? (
+          <SequenceMinigame key={task.id} onComplete={handleComplete} />
+        ) : (
+          <HoldMinigame key={task.id} onComplete={handleComplete} />
+        )}
+      </main>
+    </div>
+  );
+}

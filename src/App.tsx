@@ -157,6 +157,7 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
           players={players}
           tasks={tasks}
           playerId={playerId}
+          onTaskUpdated={handleTaskUpdated}
           onPlayerUpdated={handlePlayerUpdated}
           onResetToLobby={applySnapshot}
         />
