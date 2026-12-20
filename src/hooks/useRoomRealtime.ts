@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchRoomSnapshot, normalizeRoom } from '@/lib/roomService';
 import { supabase } from '@/lib/supabase';
-import type { Player, Room, SessionMode } from '@/types';
+import type { Player, Room, SessionMode, Task } from '@/types';
 
 interface UseRoomRealtimeParams {
   roomCode: string | null;
@@ -9,6 +9,7 @@ interface UseRoomRealtimeParams {
   mode: SessionMode;
   initialRoom: Room | null;
   initialPlayers: Player[];
+  initialTasks: Task[];
   onRoomClosed: (message: string) => void;
   onKicked: () => void;
 }
@@ -16,10 +17,12 @@ interface UseRoomRealtimeParams {
 interface UseRoomRealtimeResult {
   room: Room | null;
   players: Player[];
+  tasks: Task[];
   isRefreshing: boolean;
   syncError: string | null;
   setRoom: React.Dispatch<React.SetStateAction<Room | null>>;
   setPlayers: React.Dispatch<React.SetStateAction<Player[]>>;
+  setTasks: React.Dispatch<React.SetStateAction<Task[]>>;
   refreshSnapshot: () => Promise<void>;
 }
 
@@ -37,12 +40,17 @@ function sortPlayersByJoinTime(list: Player[]): Player[] {
   });
 }
 
+function sortTasksById(list: Task[]): Task[] {
+  return [...list].sort((a, b) => a.id.localeCompare(b.id));
+}
+
 export function useRoomRealtime({
   roomCode,
   playerId,
   mode,
   initialRoom,
   initialPlayers,
+  initialTasks,
   onRoomClosed,
   onKicked,
 }: UseRoomRealtimeParams): UseRoomRealtimeResult {
@@ -50,6 +58,7 @@ export function useRoomRealtime({
   const [players, setPlayers] = useState<Player[]>(() =>
     sortPlayersByJoinTime(initialPlayers),
   );
+  const [tasks, setTasks] = useState<Task[]>(() => sortTasksById(initialTasks));
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [reconnectNonce, setReconnectNonce] = useState(0);
@@ -59,6 +68,8 @@ export function useRoomRealtime({
   const channelStatusRef = useRef<string>('CLOSED');
   const mountedRef = useRef(true);
   const refreshingRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
+  const lastRoomStatusRef = useRef<string | null>(initialRoom?.status ?? null);
 
   onRoomClosedRef.current = onRoomClosed;
   onKickedRef.current = onKicked;
@@ -73,11 +84,18 @@ export function useRoomRealtime({
   useEffect(() => {
     setRoom(initialRoom);
     setPlayers(sortPlayersByJoinTime(initialPlayers));
+    setTasks(sortTasksById(initialTasks));
     setSyncError(null);
-  }, [initialRoom, initialPlayers]);
+    lastRoomStatusRef.current = initialRoom?.status ?? null;
+  }, [initialRoom, initialPlayers, initialTasks]);
 
   const refreshSnapshot = useCallback(async () => {
-    if (!roomCode || !supabase || refreshingRef.current) {
+    if (!roomCode || !supabase) {
+      return;
+    }
+
+    if (refreshingRef.current) {
+      pendingRefreshRef.current = true;
       return;
     }
 
@@ -102,10 +120,13 @@ export function useRoomRealtime({
         return;
       }
 
+      lastRoomStatusRef.current = snapshot.room.status;
       setRoom(snapshot.room);
       setPlayers(sortPlayersByJoinTime(snapshot.players));
+      setTasks(sortTasksById(snapshot.tasks));
       setSyncError(null);
     } catch (err) {
+      console.error('[AmongOlo:Realtime] Errore refresh snapshot:', err);
       if (!mountedRef.current) {
         return;
       }
@@ -114,13 +135,24 @@ export function useRoomRealtime({
       setSyncError(message);
     } finally {
       refreshingRef.current = false;
-      if (mountedRef.current) {
+      if (pendingRefreshRef.current && mountedRef.current) {
+        pendingRefreshRef.current = false;
+        void refreshSnapshot();
+      } else if (mountedRef.current) {
         setIsRefreshing(false);
       }
     }
   }, [mode, playerId, roomCode]);
 
   const roomId = room?.id ?? null;
+  const roomStatus = room?.status ?? null;
+
+  useEffect(() => {
+    if (!roomId || (roomStatus !== 'REVEAL' && roomStatus !== 'PLAYING')) {
+      return;
+    }
+    void refreshSnapshot();
+  }, [refreshSnapshot, roomId, roomStatus]);
 
   useEffect(() => {
     const client = supabase;
@@ -151,8 +183,17 @@ export function useRoomRealtime({
 
           const updated = payload.new as Room | undefined;
           if (updated && updated.id) {
-            setRoom(normalizeRoom(updated));
+            const normalized = normalizeRoom(updated);
+            const statusChanged =
+              lastRoomStatusRef.current !== null &&
+              lastRoomStatusRef.current !== normalized.status;
+            lastRoomStatusRef.current = normalized.status;
+            setRoom(normalized);
             setSyncError(null);
+
+            if (statusChanged) {
+              void refreshSnapshot();
+            }
           }
         },
       )
@@ -199,10 +240,50 @@ export function useRoomRealtime({
           });
         },
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'tasks',
+          filter: `room_id=eq.${roomId}`,
+        },
+        (payload) => {
+          if (!mountedRef.current) {
+            return;
+          }
+
+          if (payload.eventType === 'DELETE') {
+            const deletedId = (payload.old as Partial<Task> | null)?.id;
+            if (!deletedId) {
+              void refreshSnapshot();
+              return;
+            }
+            setTasks((prev) => prev.filter((t) => t.id !== deletedId));
+            return;
+          }
+
+          const record = payload.new as Task | undefined;
+          if (!record || !record.id) {
+            return;
+          }
+
+          setTasks((prev) => {
+            const exists = prev.some((t) => t.id === record.id);
+            const next = exists
+              ? prev.map((t) => (t.id === record.id ? record : t))
+              : [...prev, record];
+            return sortTasksById(next);
+          });
+        },
+      )
       .subscribe((status) => {
         channelStatusRef.current = status;
         if (status === 'SUBSCRIBED') {
           setSyncError(null);
+          void refreshSnapshot();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.error('[AmongOlo:Realtime] Stato canale:', status);
         }
       });
 
@@ -242,10 +323,12 @@ export function useRoomRealtime({
   return {
     room,
     players,
+    tasks,
     isRefreshing,
     syncError,
     setRoom,
     setPlayers,
+    setTasks,
     refreshSnapshot,
   };
 }

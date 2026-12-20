@@ -12,8 +12,9 @@ import { Button } from '@/components/ui/Button';
 import {
   kickPlayer,
   leaveRoom,
+  startMatch,
   updateRoomSettings,
-  updateRoomStatus,
+  type RoomSnapshot,
 } from '@/lib/roomService';
 import {
   COOLDOWN_STEP,
@@ -35,6 +36,7 @@ interface LobbyPageProps {
   syncError: string | null;
   onRoomChange: (next: Room) => void;
   onPlayersChange: (next: Player[]) => void;
+  onSnapshotChange: (snapshot: RoomSnapshot) => void;
   onLeftRoom: () => void;
 }
 
@@ -46,6 +48,7 @@ export function LobbyPage({
   syncError,
   onRoomChange,
   onPlayersChange,
+  onSnapshotChange,
   onLeftRoom,
 }: LobbyPageProps) {
   const [copied, setCopied] = useState(false);
@@ -214,9 +217,10 @@ export function LobbyPage({
     setActionError(null);
     setIsStarting(true);
     try {
-      const updated = await updateRoomStatus(room.id, 'REVEAL');
-      onRoomChange(updated);
+      const snapshot = await startMatch(room);
+      onSnapshotChange(snapshot);
     } catch (err) {
+      console.error('[AmongOlo:Lobby] Errore avvio partita:', err);
       setActionError(
         err instanceof Error ? err.message : 'Errore avvio partita',
       );

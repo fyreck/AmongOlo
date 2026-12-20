@@ -12,6 +12,31 @@ export type PlayerStatus = 'ALIVE' | 'BODY' | 'GHOST';
 
 export type SessionMode = 'PLAYER' | 'HUB';
 
+export type TaskMinigame = 'WIRES' | 'TIMING' | 'SEQUENCE' | 'HOLD';
+
+export const TASK_MINIGAME_CATALOG: ReadonlyArray<{
+  minigame: TaskMinigame;
+  title: string;
+}> = [
+  { minigame: 'WIRES', title: 'Ricollega i cavi' },
+  { minigame: 'TIMING', title: 'Calibra sensore' },
+  { minigame: 'SEQUENCE', title: 'Inserisci codice' },
+  { minigame: 'HOLD', title: 'Stabilizza sistema' },
+];
+
+export interface Task {
+  id: string;
+  room_id: string;
+  player_id: string;
+  location: string;
+  minigame: TaskMinigame;
+  title: string;
+  completed: boolean;
+  is_fake: boolean;
+}
+
+export const REVEAL_DURATION_SECONDS = 8;
+
 export interface RoomSettings {
   impostors: number;
   cooldown: number;
@@ -96,8 +121,10 @@ export function normalizeRoomSettings(
     : [];
 
   const tasksPerPlayer =
-    typeof raw?.tasksPerPlayer === 'number' && Number.isFinite(raw.tasksPerPlayer)
-      ? raw.tasksPerPlayer
+    typeof raw?.tasksPerPlayer === 'number' &&
+    Number.isFinite(raw.tasksPerPlayer) &&
+    raw.tasksPerPlayer >= 1
+      ? Math.round(raw.tasksPerPlayer)
       : DEFAULT_ROOM_SETTINGS.tasksPerPlayer;
 
   const meetingTime =
