@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { haptics } from '@/lib/haptics';
 import { toggleSabotageDefuser } from '@/lib/roomService';
 import type { Player, Room } from '@/types';
 
@@ -41,9 +42,7 @@ export function SabotageBanner({
     }
 
     setBusy(true);
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(50);
-    }
+    haptics.sabotageDefuseToggle();
     try {
       const updated = await toggleSabotageDefuser(room.id, playerId);
       onRoomUpdated(updated);

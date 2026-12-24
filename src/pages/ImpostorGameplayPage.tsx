@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Circle, Crosshair, Lock, Zap } from 'lucide-react';
 import { ConfirmActionButton } from '@/components/game/ConfirmActionButton';
 import { HostResetButton } from '@/components/game/HostResetButton';
 import { SabotageBanner } from '@/components/game/SabotageBanner';
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
 import { TaskMinigameModal } from '@/components/minigames/TaskMinigameModal';
+import { haptics } from '@/lib/haptics';
 import {
   callMeeting,
   recordImpostorKill,
@@ -135,6 +136,15 @@ export function ImpostorGameplayPage({
     cooldownTotal > 0 ? remainingSeconds / cooldownTotal : 0;
   const strokeDashoffset = RING_CIRCUMFERENCE * (1 - progressRatio);
 
+  const prevRemainingRef = useRef<number>(remainingSeconds);
+
+  useEffect(() => {
+    if (!isGhost && prevRemainingRef.current > 0 && remainingSeconds === 0) {
+      haptics.killReady();
+    }
+    prevRemainingRef.current = remainingSeconds;
+  }, [isGhost, remainingSeconds]);
+
   useEffect(() => {
     const intervalId = window.setInterval(() => {
       setNowMs(Date.now());
@@ -149,10 +159,7 @@ export function ImpostorGameplayPage({
 
     setError(null);
     setIsRecordingKill(true);
-
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(80);
-    }
+    haptics.killRecorded();
 
     try {
       const updated = await recordImpostorKill(room.id, playerId);
@@ -174,6 +181,7 @@ export function ImpostorGameplayPage({
 
     setError(null);
     setIsStartingSabotage(true);
+    haptics.sabotageStarted();
     try {
       const updated = await startSabotage(room.id);
       onRoomUpdated(updated);

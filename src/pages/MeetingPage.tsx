@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2 } from 'lucide-react';
 import { HostResetButton } from '@/components/game/HostResetButton';
 import { Button } from '@/components/ui/Button';
+import { haptics } from '@/lib/haptics';
 import {
   castVote,
   resolveMeetingVotes,
@@ -41,6 +42,8 @@ export function MeetingPage({
   const [error, setError] = useState<string | null>(null);
 
   const tallyMeetingRef = useRef<number | null>(null);
+  const warnedMeetingRef = useRef<number | null>(null);
+  const prevRemainingRef = useRef<number | null>(null);
 
   const currentPlayer = players.find((p) => p.id === playerId) ?? null;
   const isHost = room.host_id === playerId || Boolean(currentPlayer?.is_host);
@@ -61,7 +64,23 @@ export function MeetingPage({
   useEffect(() => {
     setSelectedTargetId(null);
     tallyMeetingRef.current = null;
+    warnedMeetingRef.current = null;
+    prevRemainingRef.current = null;
   }, [room.meeting_count]);
+
+  useEffect(() => {
+    if (
+      prevRemainingRef.current !== null &&
+      prevRemainingRef.current > 10 &&
+      remainingSec <= 10 &&
+      remainingSec > 0 &&
+      warnedMeetingRef.current !== room.meeting_count
+    ) {
+      warnedMeetingRef.current = room.meeting_count;
+      haptics.tenSecondsWarning();
+    }
+    prevRemainingRef.current = remainingSec;
+  }, [remainingSec, room.meeting_count]);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -122,6 +141,7 @@ export function MeetingPage({
       );
       onVoteCast(vote);
       setSelectedTargetId(null);
+      haptics.voteCast();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Errore invio voto');
     } finally {

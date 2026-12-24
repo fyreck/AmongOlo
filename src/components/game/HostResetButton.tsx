@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { haptics } from '@/lib/haptics';
 import { resetRoomToLobby, type RoomSnapshot } from '@/lib/roomService';
 
 interface HostResetButtonProps {
@@ -33,6 +34,7 @@ export function HostResetButton({
 
     if (!armed) {
       setArmed(true);
+      haptics.arm();
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
@@ -47,6 +49,7 @@ export function HostResetButton({
       timerRef.current = null;
     }
     setArmed(false);
+    haptics.confirm();
     setBusy(true);
     try {
       const snapshot = await resetRoomToLobby(roomId);

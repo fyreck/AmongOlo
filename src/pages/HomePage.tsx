@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, Monitor } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { OtpCodeInput } from '@/components/ui/OtpCodeInput';
+import { haptics } from '@/lib/haptics';
 import {
   createRoomWithHost,
   joinRoomAsHub,
@@ -63,11 +64,13 @@ export function HomePage({
     const trimmedName = nickname.trim();
 
     if (code.length !== 4) {
+      haptics.error();
       setError('Inserisci un codice stanza di 4 caratteri');
       return;
     }
 
     if (!trimmedName) {
+      haptics.error();
       setError('Inserisci il tuo nickname');
       nicknameInputRef.current?.focus();
       return;
@@ -79,6 +82,7 @@ export function HomePage({
       const snapshot = await joinRoomAsPlayer(code, playerId, trimmedName);
       onSessionReady(snapshot, 'PLAYER', trimmedName);
     } catch (err) {
+      haptics.error();
       setError(
         err instanceof Error ? err.message : 'Errore ingresso in partita',
       );
@@ -92,6 +96,7 @@ export function HomePage({
 
     const trimmedName = nickname.trim();
     if (!trimmedName) {
+      haptics.error();
       setError('Inserisci il tuo nickname prima di creare la stanza');
       nicknameInputRef.current?.focus();
       return;
@@ -103,6 +108,7 @@ export function HomePage({
       const snapshot = await createRoomWithHost(playerId, trimmedName);
       onSessionReady(snapshot, 'PLAYER', trimmedName);
     } catch (err) {
+      haptics.error();
       setError(
         err instanceof Error ? err.message : 'Errore creazione stanza',
       );
@@ -114,6 +120,7 @@ export function HomePage({
   const openHubWithCode = async (targetCode: string) => {
     const normalized = targetCode.trim().toUpperCase();
     if (normalized.length !== 4) {
+      haptics.error();
       setHubError('Inserisci un codice stanza di 4 caratteri');
       return;
     }
@@ -125,6 +132,7 @@ export function HomePage({
       setHubModalOpen(false);
       onSessionReady(snapshot, 'HUB');
     } catch (err) {
+      haptics.error();
       setHubError(
         err instanceof Error ? err.message : 'Errore connessione Hub',
       );

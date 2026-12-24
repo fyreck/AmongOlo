@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { haptics } from '@/lib/haptics';
 
 interface ConfirmActionButtonProps {
   label: string;
@@ -45,6 +46,7 @@ export function ConfirmActionButton({
 
     if (!armed) {
       setArmed(true);
+      haptics.arm();
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
@@ -59,6 +61,7 @@ export function ConfirmActionButton({
       timerRef.current = null;
     }
     setArmed(false);
+    haptics.confirm();
     void onConfirm();
   };
 

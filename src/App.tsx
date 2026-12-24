@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRoomRealtime } from '@/hooks/useRoomRealtime';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { evaluateVictory } from '@/lib/gameRules';
+import { haptics } from '@/lib/haptics';
 import {
   checkAndApplyVictory,
   endMatchBySabotage,
@@ -47,8 +48,11 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
   );
 
   const handleKicked = useCallback(() => {
+    if (session.mode === 'PLAYER') {
+      haptics.error();
+    }
     onExit('Sei stato rimosso dalla stanza');
-  }, [onExit]);
+  }, [onExit, session.mode]);
 
   const {
     room,
@@ -77,6 +81,11 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
     session.snapshot.room.status === 'MEETING'
       ? session.snapshot.room.meeting_count
       : 0,
+  );
+  const prevStatusRef = useRef<Room['status']>(session.snapshot.room.status);
+  const prevSabotageActiveRef = useRef<boolean>(
+    session.snapshot.room.status === 'PLAYING' &&
+      Boolean(session.snapshot.room.sabotage_ends_at),
   );
   const sabotageEndTriggeredRef = useRef<string | null>(null);
   const victoryCheckKeyRef = useRef<string | null>(null);
@@ -149,30 +158,75 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
       room.meeting_count > lastVibratedMeetingRef.current
     ) {
       lastVibratedMeetingRef.current = room.meeting_count;
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate([400, 150, 400]);
-      }
+      haptics.meetingStart();
     }
   }, [room?.meeting_count, room?.status, session.mode]);
 
-  // Rhythmic vibration on phones during active sabotage
-  const isSabotageActive =
-    room?.status === 'PLAYING' && Boolean(room.sabotage_ends_at);
+  // Phase transition haptics (round start & victory/defeat)
   useEffect(() => {
-    if (session.mode !== 'PLAYER' || !isSabotageActive) {
+    if (session.mode !== 'PLAYER' || !room) {
       return;
     }
 
-    const pulse = () => {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate([200, 150, 200]);
+    const prevStatus = prevStatusRef.current;
+    prevStatusRef.current = room.status;
+
+    if (prevStatus === 'REVEAL' && room.status === 'PLAYING') {
+      haptics.roundStart();
+    } else if (prevStatus !== 'ENDED' && room.status === 'ENDED') {
+      const playerWon =
+        (room.winner === 'IMPOSTORS' && currentPlayer?.role === 'IMPOSTOR') ||
+        (room.winner === 'CREW' && currentPlayer?.role !== 'IMPOSTOR');
+      if (playerWon) {
+        haptics.victory();
+      } else {
+        haptics.defeat();
+      }
+    }
+  }, [currentPlayer?.role, room, session.mode]);
+
+  // Rhythmic vibration, defuse feedback, and -10s warning during active sabotage
+  const isSabotageActive =
+    room?.status === 'PLAYING' && Boolean(room.sabotage_ends_at);
+  useEffect(() => {
+    if (session.mode !== 'PLAYER' || !room) {
+      return;
+    }
+
+    const wasActive = prevSabotageActiveRef.current;
+    prevSabotageActiveRef.current = isSabotageActive;
+
+    if (wasActive && !isSabotageActive && room.status === 'PLAYING') {
+      haptics.sabotageDefused();
+    }
+  }, [isSabotageActive, room, session.mode]);
+
+  useEffect(() => {
+    if (session.mode !== 'PLAYER' || !isSabotageActive || !room?.sabotage_ends_at) {
+      return;
+    }
+
+    haptics.sabotagePulse();
+    const intervalId = window.setInterval(() => {
+      haptics.sabotagePulse();
+    }, 2500);
+
+    const endsMs = Date.parse(room.sabotage_ends_at);
+    const warnDelayMs = Number.isNaN(endsMs) ? -1 : endsMs - 10_000 - Date.now();
+    const warnTimerId =
+      warnDelayMs > 0
+        ? window.setTimeout(() => {
+            haptics.tenSecondsWarning();
+          }, warnDelayMs)
+        : null;
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (warnTimerId !== null) {
+        window.clearTimeout(warnTimerId);
       }
     };
-
-    pulse();
-    const intervalId = window.setInterval(pulse, 2500);
-    return () => window.clearInterval(intervalId);
-  }, [isSabotageActive, session.mode]);
+  }, [isSabotageActive, room?.sabotage_ends_at, session.mode]);
 
   // End match automatically if sabotage timer expires
   useEffect(() => {

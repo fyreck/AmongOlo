@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { AlertTriangle, Check, Circle } from 'lucide-react';
 import { ConfirmActionButton } from '@/components/game/ConfirmActionButton';
 import { HostResetButton } from '@/components/game/HostResetButton';
 import { SabotageBanner } from '@/components/game/SabotageBanner';
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
 import { TaskMinigameModal } from '@/components/minigames/TaskMinigameModal';
+import { haptics } from '@/lib/haptics';
 import {
   callMeeting,
   markPlayerAsBody,
@@ -52,6 +53,7 @@ export function CrewGameplayPage({
   const holdStartRef = useRef<number | null>(null);
   const holdRafRef = useRef<number | null>(null);
   const holdCompletedRef = useRef(false);
+  const hapticStepRef = useRef(0);
 
   const currentPlayer = players.find((p) => p.id === playerId) ?? null;
   const isHost = room.host_id === playerId || Boolean(currentPlayer?.is_host);
@@ -93,6 +95,7 @@ export function CrewGameplayPage({
 
   const cancelHold = () => {
     holdStartRef.current = null;
+    hapticStepRef.current = 0;
     if (holdRafRef.current !== null) {
       window.cancelAnimationFrame(holdRafRef.current);
       holdRafRef.current = null;
@@ -114,13 +117,18 @@ export function CrewGameplayPage({
     }
     setError(null);
     setIsMarkingDead(true);
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(120);
+    haptics.deadConfirm();
+    const previousPlayer = currentPlayer;
+    if (currentPlayer) {
+      onPlayerUpdated({ ...currentPlayer, status: 'BODY' });
     }
     try {
       const updated = await markPlayerAsBody(room.id, playerId);
       onPlayerUpdated(updated);
     } catch (err) {
+      if (previousPlayer) {
+        onPlayerUpdated(previousPlayer);
+      }
       setError(
         err instanceof Error ? err.message : 'Errore segnalazione stato',
       );
@@ -129,13 +137,20 @@ export function CrewGameplayPage({
     }
   };
 
-  const handleHoldStart = () => {
+  const handleHoldStart = (event: PointerEvent<HTMLButtonElement>) => {
     if (isMarkingDead || playerStatus !== 'ALIVE') {
       return;
     }
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Safe fallback if browser declines pointer capture
+    }
     cancelHold();
     holdCompletedRef.current = false;
+    hapticStepRef.current = 0;
     holdStartRef.current = performance.now();
+    haptics.deadHoldTick(0);
 
     const step = (now: number) => {
       if (holdStartRef.current === null) {
@@ -144,6 +159,17 @@ export function CrewGameplayPage({
       const elapsed = now - holdStartRef.current;
       const progress = Math.min(1, elapsed / HOLD_DEAD_DURATION_MS);
       setHoldProgress(progress);
+
+      if (elapsed >= 1500 && hapticStepRef.current < 3) {
+        hapticStepRef.current = 3;
+        haptics.deadHoldTick(3);
+      } else if (elapsed >= 1000 && hapticStepRef.current < 2) {
+        hapticStepRef.current = 2;
+        haptics.deadHoldTick(2);
+      } else if (elapsed >= 500 && hapticStepRef.current < 1) {
+        hapticStepRef.current = 1;
+        haptics.deadHoldTick(1);
+      }
 
       if (progress >= 1 && !holdCompletedRef.current) {
         holdCompletedRef.current = true;
@@ -398,6 +424,7 @@ export function CrewGameplayPage({
                 onPointerUp={cancelHold}
                 onPointerLeave={cancelHold}
                 onPointerCancel={cancelHold}
+                onLostPointerCapture={cancelHold}
                 onContextMenu={(event) => event.preventDefault()}
                 className="relative overflow-hidden select-none touch-none min-h-[56px] w-full bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface rounded border border-outline px-gutter-sm py-gutter-xs flex flex-col items-center justify-center text-center transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40"
               >
