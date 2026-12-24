@@ -6,6 +6,7 @@ import {
   MEETING_RESULT_DURATION_SECONDS,
   MIN_PLAYERS_TO_START,
   SABOTAGE_DURATION_SECONDS,
+  getMaxImpostorsForPlayers,
   normalizeRoomSettings,
   type Player,
   type Room,
@@ -485,10 +486,12 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
     );
   }
 
-  const impostorCount = Math.min(
-    safeSettings.impostors,
-    Math.max(1, players.length - 1),
-  );
+  const maxImpostors = getMaxImpostorsForPlayers(players.length);
+  const impostorCount = Math.min(safeSettings.impostors, maxImpostors);
+  const effectiveSettings: RoomSettings =
+    safeSettings.impostors > maxImpostors
+      ? { ...safeSettings, impostors: impostorCount }
+      : safeSettings;
   const shuffledPlayers = shuffleArray(players);
   const impostorIds = shuffledPlayers.slice(0, impostorCount).map((p) => p.id);
   const crewIds = shuffledPlayers.slice(impostorCount).map((p) => p.id);
@@ -617,6 +620,7 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
     .from('rooms')
     .update({
       status: 'REVEAL',
+      settings: effectiveSettings,
       round_started_at: new Date().toISOString(),
       winner: null,
       win_reason: null,

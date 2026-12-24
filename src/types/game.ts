@@ -47,7 +47,7 @@ export interface RoomSettings {
 }
 
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
-  impostors: 2,
+  impostors: 1,
   cooldown: 45,
   rooms: ['Cucina', 'Garage', 'Bagno', 'Salotto', 'Cantina'],
   tasksPerPlayer: 4,
@@ -96,6 +96,13 @@ export const MIN_COOLDOWN = 15;
 export const MAX_COOLDOWN = 90;
 export const COOLDOWN_STEP = 5;
 export const MIN_PLAYERS_TO_START = 3;
+
+export function getMaxImpostorsForPlayers(playerCount: number): number {
+  return Math.max(
+    MIN_IMPOSTORS,
+    Math.min(MAX_IMPOSTORS, Math.floor((playerCount - 1) / 2)),
+  );
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));

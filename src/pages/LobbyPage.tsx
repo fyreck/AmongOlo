@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { haptics } from '@/lib/haptics';
 import {
   kickPlayer,
   leaveRoom,
@@ -19,10 +20,10 @@ import {
 import {
   COOLDOWN_STEP,
   MAX_COOLDOWN,
-  MAX_IMPOSTORS,
   MIN_COOLDOWN,
   MIN_IMPOSTORS,
   MIN_PLAYERS_TO_START,
+  getMaxImpostorsForPlayers,
   type Player,
   type Room,
   type RoomSettings,
@@ -66,6 +67,7 @@ export function LobbyPage({
   const currentPlayer = players.find((p) => p.id === playerId) ?? null;
   const isHost = room.host_id === playerId || Boolean(currentPlayer?.is_host);
   const canStart = players.length >= MIN_PLAYERS_TO_START;
+  const maxAllowedImpostors = getMaxImpostorsForPlayers(players.length);
   const settings = room.settings;
   const displayedError = actionError ?? syncError;
 
@@ -89,6 +91,7 @@ export function LobbyPage({
         await navigator.clipboard.writeText(room.code);
       }
       setCopied(true);
+      haptics.tap();
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -161,7 +164,7 @@ export function LobbyPage({
 
   const handleChangeImpostors = async (delta: number) => {
     const nextValue = Math.min(
-      MAX_IMPOSTORS,
+      maxAllowedImpostors,
       Math.max(MIN_IMPOSTORS, settings.impostors + delta),
     );
     if (nextValue === settings.impostors) {
@@ -483,7 +486,7 @@ export function LobbyPage({
                 <button
                   type="button"
                   disabled={
-                    isUpdatingSettings || settings.impostors >= MAX_IMPOSTORS
+                    isUpdatingSettings || settings.impostors >= maxAllowedImpostors
                   }
                   aria-label="Aumenta impostori"
                   onClick={() => void handleChangeImpostors(1)}
@@ -497,6 +500,12 @@ export function LobbyPage({
                 {settings.impostors}
               </span>
             )}
+            {players.length >= MIN_PLAYERS_TO_START &&
+              settings.impostors > maxAllowedImpostors && (
+                <span className="font-code text-label-sm uppercase text-primary tabular-nums">
+                  MAX {maxAllowedImpostors} CON {players.length} GIOCATORI
+                </span>
+              )}
           </div>
 
           <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm">
