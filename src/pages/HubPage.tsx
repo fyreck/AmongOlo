@@ -23,7 +23,9 @@ import {
 import { EndedPage } from '@/pages/EndedPage';
 import {
   MEETING_RESULT_DURATION_SECONDS,
+  MIN_PLAYERS_TO_START,
   ROUND_GRACE_SECONDS,
+  getMaxImpostorsForPlayers,
   type Player,
   type Room,
   type Task,
@@ -483,40 +485,92 @@ export function HubPage({
             )}
 
             {room.status === 'LOBBY' && (
-              <section
-                className="w-full max-w-3xl bg-surface border border-outline rounded-md p-gutter-md flex flex-col gap-gutter-sm"
-                aria-label="Giocatori in lobby"
-              >
-                <div className="flex items-center justify-between gap-gutter-sm">
-                  <span className="font-code text-label-sm uppercase text-on-surface-variant tabular-nums">
-                    GIOCATORI CONNESSI ({players.length})
-                  </span>
-                  {isRefreshing && (
-                    <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                      SINCRONIZZAZIONE
+              <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-3 gap-gutter-md">
+                <section
+                  className="lg:col-span-2 bg-surface border border-outline rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+                  aria-label="Giocatori in lobby"
+                >
+                  <div className="flex items-center justify-between gap-gutter-sm">
+                    <span className="font-code text-label-sm uppercase text-on-surface-variant tabular-nums">
+                      GIOCATORI CONNESSI ({players.length})
                     </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-gutter-sm">
-                  {players.map((player) => (
-                    <span
-                      key={player.id}
-                      className="min-h-[44px] px-gutter-md rounded border border-outline bg-background text-on-surface font-body text-body-md inline-flex items-center gap-gutter-sm"
-                    >
+                    {isRefreshing && (
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        SINCRONIZZAZIONE
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-gutter-sm">
+                    {players.map((player) => (
                       <span
-                        className="w-2 h-2 rounded-full bg-success shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span>{player.name}</span>
-                      {player.is_host && (
-                        <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                          HOST
-                        </span>
-                      )}
+                        key={player.id}
+                        className="min-h-[44px] px-gutter-md rounded border border-outline bg-background text-on-surface font-body text-body-md inline-flex items-center gap-gutter-sm"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full bg-success shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{player.name}</span>
+                        {player.is_host && (
+                          <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                            HOST
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+
+                <section
+                  className="bg-surface border border-outline rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+                  aria-label="Configurazione stanza"
+                >
+                  <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                    CONFIGURAZIONE STANZA
+                  </span>
+
+                  <div className="grid grid-cols-2 gap-gutter-sm">
+                    <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        IMPOSTORI
+                      </span>
+                      <span className="font-code text-headline-md text-on-surface tabular-nums">
+                        {players.length >= MIN_PLAYERS_TO_START
+                          ? Math.min(
+                              room.settings.impostors,
+                              getMaxImpostorsForPlayers(players.length),
+                            )
+                          : room.settings.impostors}
+                      </span>
+                    </div>
+
+                    <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        COOLDOWN
+                      </span>
+                      <span className="font-code text-headline-md text-on-surface tabular-nums">
+                        {room.settings.cooldown}s
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-gutter-xs">
+                    <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                      STANZE DELLA CASA
                     </span>
-                  ))}
-                </div>
-              </section>
+                    <div className="flex flex-wrap gap-gutter-xs">
+                      {room.settings.rooms.map((roomName) => (
+                        <span
+                          key={roomName}
+                          className="px-gutter-sm py-1 rounded border border-outline bg-background text-on-surface font-body text-body-md"
+                        >
+                          {roomName}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              </div>
             )}
           </>
         )}
