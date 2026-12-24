@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-
-interface WiresMinigameProps {
-  onComplete: () => void;
-}
+import { haptics } from '@/lib/haptics';
+import type { MinigameProps } from '@/minigames/types';
 
 interface WireSpec {
   id: 'A' | 'B' | 'C' | 'D';
@@ -46,7 +44,7 @@ function createShuffledSides(): { left: WireSpec[]; right: WireSpec[] } {
   return { left, right };
 }
 
-export function WiresMinigame({ onComplete }: WiresMinigameProps) {
+export function WiresMinigame({ onComplete }: MinigameProps) {
   const [{ left, right }] = useState(createShuffledSides);
   const [selectedLeftId, setSelectedLeftId] = useState<WireSpec['id'] | null>(
     null,
@@ -87,14 +85,14 @@ export function WiresMinigame({ onComplete }: WiresMinigameProps) {
       if (next.length === WIRES.length && !completedRef.current) {
         completedRef.current = true;
         onComplete();
+      } else {
+        haptics.minigameStep();
       }
       return;
     }
 
     setErrorRightId(id);
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(40);
-    }
+    haptics.minigameError();
     if (errorTimerRef.current !== null) {
       window.clearTimeout(errorTimerRef.current);
     }

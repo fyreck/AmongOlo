@@ -12,17 +12,7 @@ export type PlayerStatus = 'ALIVE' | 'BODY' | 'GHOST';
 
 export type SessionMode = 'PLAYER' | 'HUB';
 
-export type TaskMinigame = 'WIRES' | 'TIMING' | 'SEQUENCE' | 'HOLD';
-
-export const TASK_MINIGAME_CATALOG: ReadonlyArray<{
-  minigame: TaskMinigame;
-  title: string;
-}> = [
-  { minigame: 'WIRES', title: 'Ricollega i cavi' },
-  { minigame: 'TIMING', title: 'Calibra sensore' },
-  { minigame: 'SEQUENCE', title: 'Inserisci codice' },
-  { minigame: 'HOLD', title: 'Stabilizza sistema' },
-];
+export type TaskMinigame = string;
 
 export interface Task {
   id: string;

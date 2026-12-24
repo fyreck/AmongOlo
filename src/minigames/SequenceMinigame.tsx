@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-
-interface SequenceMinigameProps {
-  onComplete: () => void;
-}
+import { haptics } from '@/lib/haptics';
+import type { MinigameProps } from '@/minigames/types';
 
 const TOTAL_NUMBERS = 9;
 
@@ -17,7 +15,7 @@ function createShuffledNumbers(): number[] {
   return arr;
 }
 
-export function SequenceMinigame({ onComplete }: SequenceMinigameProps) {
+export function SequenceMinigame({ onComplete }: MinigameProps) {
   const [numbers] = useState<number[]>(createShuffledNumbers);
   const [nextExpected, setNextExpected] = useState(1);
   const [errorFlash, setErrorFlash] = useState(false);
@@ -47,14 +45,13 @@ export function SequenceMinigame({ onComplete }: SequenceMinigameProps) {
         return;
       }
       setNextExpected(value + 1);
+      haptics.minigameSequenceStep();
       return;
     }
 
     setNextExpected(1);
     setErrorFlash(true);
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(40);
-    }
+    haptics.minigameError();
     if (flashTimerRef.current !== null) {
       window.clearTimeout(flashTimerRef.current);
     }

@@ -1,11 +1,11 @@
 import { evaluateVictory, tallyMeetingVotes } from '@/lib/gameRules';
 import { requireSupabase } from '@/lib/supabase';
+import { MINIGAMES } from '@/minigames/registry';
 import {
   DEFAULT_ROOM_SETTINGS,
   MEETING_RESULT_DURATION_SECONDS,
   MIN_PLAYERS_TO_START,
   SABOTAGE_DURATION_SECONDS,
-  TASK_MINIGAME_CATALOG,
   normalizeRoomSettings,
   type Player,
   type Room,
@@ -45,6 +45,25 @@ function shuffleArray<T>(items: readonly T[]): T[] {
     result[i] = result[j];
     result[j] = tmp;
   }
+  return result;
+}
+
+function pickDistinctItems<T>(items: readonly T[], count: number): T[] {
+  const result: T[] = [];
+  if (items.length === 0 || count <= 0) {
+    return result;
+  }
+
+  while (result.length < count) {
+    const batch = shuffleArray(items);
+    for (const item of batch) {
+      if (result.length >= count) {
+        break;
+      }
+      result.push(item);
+    }
+  }
+
   return result;
 }
 
@@ -541,16 +560,19 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
   for (const player of players) {
     const isFake = impostorSet.has(player.id);
     const assignedRooms = pickDistinctRooms(availableRooms, tasksPerPlayer);
-    const shuffledMinigames = shuffleArray(TASK_MINIGAME_CATALOG);
+    const assignedMinigames = pickDistinctItems(MINIGAMES, tasksPerPlayer);
 
     for (let i = 0; i < tasksPerPlayer; i += 1) {
       const location = assignedRooms[i];
-      const spec = shuffledMinigames[i % shuffledMinigames.length];
+      const spec = assignedMinigames[i];
+      if (!spec) {
+        continue;
+      }
       tasksToInsert.push({
         room_id: freshRoom.id,
         player_id: player.id,
         location,
-        minigame: spec.minigame,
+        minigame: spec.id,
         title: spec.title,
         completed: false,
         is_fake: isFake,

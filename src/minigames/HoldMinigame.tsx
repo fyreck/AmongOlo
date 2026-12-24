@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-
-interface HoldMinigameProps {
-  onComplete: () => void;
-}
+import { haptics } from '@/lib/haptics';
+import type { MinigameProps } from '@/minigames/types';
 
 const HOLD_DURATION_MS = 5000;
 const RING_RADIUS = 98;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-export function HoldMinigame({ onComplete }: HoldMinigameProps) {
+export function HoldMinigame({ onComplete }: MinigameProps) {
   const [progress, setProgress] = useState(0);
   const [isHolding, setIsHolding] = useState(false);
   const [isDone, setIsDone] = useState(false);
@@ -16,12 +14,14 @@ export function HoldMinigame({ onComplete }: HoldMinigameProps) {
   const startRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const completedRef = useRef(false);
+  const hapticStepRef = useRef(0);
 
   const resetHold = () => {
     if (completedRef.current) {
       return;
     }
     startRef.current = null;
+    hapticStepRef.current = 0;
     if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -54,7 +54,9 @@ export function HoldMinigame({ onComplete }: HoldMinigameProps) {
     }
 
     setIsHolding(true);
+    hapticStepRef.current = 0;
     startRef.current = performance.now();
+    haptics.holdTick(0);
 
     const step = (now: number) => {
       if (startRef.current === null || completedRef.current) {
@@ -64,6 +66,20 @@ export function HoldMinigame({ onComplete }: HoldMinigameProps) {
       const elapsed = now - startRef.current;
       const next = Math.min(1, elapsed / HOLD_DURATION_MS);
       setProgress(next);
+
+      if (elapsed >= 4000 && hapticStepRef.current < 4) {
+        hapticStepRef.current = 4;
+        haptics.holdTick(4);
+      } else if (elapsed >= 3000 && hapticStepRef.current < 3) {
+        hapticStepRef.current = 3;
+        haptics.holdTick(3);
+      } else if (elapsed >= 2000 && hapticStepRef.current < 2) {
+        hapticStepRef.current = 2;
+        haptics.holdTick(2);
+      } else if (elapsed >= 1000 && hapticStepRef.current < 1) {
+        hapticStepRef.current = 1;
+        haptics.holdTick(1);
+      }
 
       if (next >= 1) {
         completedRef.current = true;

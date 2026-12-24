@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-
-interface TimingMinigameProps {
-  onComplete: () => void;
-}
+import { haptics } from '@/lib/haptics';
+import type { MinigameProps } from '@/minigames/types';
 
 const TARGET_MIN = 38;
 const TARGET_MAX = 62;
 const REQUIRED_HITS = 3;
 const CURSOR_SPEED_PER_SEC = 95; // % per second
 
-export function TimingMinigame({ onComplete }: TimingMinigameProps) {
+export function TimingMinigame({ onComplete }: MinigameProps) {
   const [cursorPos, setCursorPos] = useState(10);
   const [hits, setHits] = useState(0);
   const [feedback, setFeedback] = useState<'none' | 'hit' | 'miss'>('none');
@@ -89,15 +87,15 @@ export function TimingMinigame({ onComplete }: TimingMinigameProps) {
           rafRef.current = null;
         }
         onComplete();
+      } else {
+        haptics.minigameStep();
       }
       return;
     }
 
     setHits(0);
     showFeedback('miss');
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(40);
-    }
+    haptics.minigameError();
   };
 
   return (

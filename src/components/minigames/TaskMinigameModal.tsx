@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, X } from 'lucide-react';
-import { HoldMinigame } from '@/components/minigames/HoldMinigame';
-import { SequenceMinigame } from '@/components/minigames/SequenceMinigame';
-import { TimingMinigame } from '@/components/minigames/TimingMinigame';
-import { WiresMinigame } from '@/components/minigames/WiresMinigame';
+import { Button } from '@/components/ui/Button';
+import { haptics } from '@/lib/haptics';
 import { completeTask } from '@/lib/roomService';
+import { getMinigameById } from '@/minigames/registry';
 import type { Task } from '@/types';
 
 interface TaskMinigameModalProps {
@@ -55,9 +54,7 @@ export function TaskMinigameModal({
     setIsCompleted(true);
     setError(null);
 
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(80);
-    }
+    haptics.minigameComplete();
 
     const taskId = task.id;
 
@@ -88,6 +85,9 @@ export function TaskMinigameModal({
   if (!task) {
     return null;
   }
+
+  const minigameDef = getMinigameById(task.minigame);
+  const MinigameComponent = minigameDef?.component ?? null;
 
   return (
     <div
@@ -144,14 +144,24 @@ export function TaskMinigameModal({
               MISSIONE COMPLETATA
             </span>
           </div>
-        ) : task.minigame === 'WIRES' ? (
-          <WiresMinigame key={task.id} onComplete={handleComplete} />
-        ) : task.minigame === 'TIMING' ? (
-          <TimingMinigame key={task.id} onComplete={handleComplete} />
-        ) : task.minigame === 'SEQUENCE' ? (
-          <SequenceMinigame key={task.id} onComplete={handleComplete} />
+        ) : MinigameComponent ? (
+          <MinigameComponent key={task.id} onComplete={handleComplete} />
         ) : (
-          <HoldMinigame key={task.id} onComplete={handleComplete} />
+          <div className="w-full bg-surface border border-primary rounded-md p-gutter-lg flex flex-col items-center text-center gap-gutter-md">
+            <AlertTriangle
+              className="w-8 h-8 text-primary shrink-0"
+              aria-hidden="true"
+            />
+            <span className="font-code text-label-lg uppercase text-primary">
+              MINI-GIOCO NON TROVATO
+            </span>
+            <p className="font-code text-label-sm uppercase text-on-surface-variant">
+              ID: {task.minigame}
+            </p>
+            <Button variant="secondary" onClick={onClose}>
+              CHIUDI
+            </Button>
+          </div>
         )}
       </main>
     </div>
