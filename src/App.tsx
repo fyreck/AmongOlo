@@ -297,7 +297,7 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
     return (
       <div className="min-h-screen w-full max-w-md mx-auto px-page-margin py-gutter-xl flex flex-col items-center justify-center gap-gutter-sm text-center">
         <span className="font-display text-display-lg-mobile text-on-background">
-          BLACKOUT
+          AmongOlo
         </span>
         <span className="font-code text-label-sm uppercase text-on-surface-variant">
           SINCRONIZZAZIONE STANZA
@@ -530,7 +530,7 @@ export default function App() {
     return (
       <div className="min-h-screen w-full max-w-md mx-auto px-page-margin py-gutter-xl flex flex-col items-center justify-center gap-gutter-sm text-center">
         <span className="font-display text-display-lg-mobile text-on-background">
-          BLACKOUT
+          AmongOlo
         </span>
         <span className="font-code text-label-sm uppercase text-on-surface-variant">
           SINCRONIZZAZIONE STANZA

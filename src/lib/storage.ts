@@ -1,9 +1,27 @@
 import type { SessionMode, StoredSession } from '@/types';
 
-const PLAYER_ID_KEY = 'blackout_player_id';
-const ROOM_CODE_KEY = 'blackout_room_code';
-const NICKNAME_KEY = 'blackout_nickname';
-const SESSION_MODE_KEY = 'blackout_session_mode';
+const PLAYER_ID_KEY = 'amongolo_player_id';
+const ROOM_CODE_KEY = 'amongolo_room_code';
+const NICKNAME_KEY = 'amongolo_nickname';
+const SESSION_MODE_KEY = 'amongolo_session_mode';
+
+const LEGACY_PLAYER_ID_KEY = 'blackout_player_id';
+const LEGACY_ROOM_CODE_KEY = 'blackout_room_code';
+const LEGACY_NICKNAME_KEY = 'blackout_nickname';
+const LEGACY_SESSION_MODE_KEY = 'blackout_session_mode';
+
+function readWithLegacyFallback(key: string, legacyKey: string): string | null {
+  const current = window.localStorage.getItem(key);
+  if (current !== null) {
+    return current;
+  }
+  const legacy = window.localStorage.getItem(legacyKey);
+  if (legacy !== null) {
+    window.localStorage.setItem(key, legacy);
+    window.localStorage.removeItem(legacyKey);
+  }
+  return legacy;
+}
 
 function generateUuidFallback(): string {
   const bytes = new Uint8Array(16);
@@ -31,7 +49,10 @@ function generateUuid(): string {
 
 export function getOrCreatePlayerId(): string {
   try {
-    const existing = window.localStorage.getItem(PLAYER_ID_KEY)?.trim();
+    const existing = readWithLegacyFallback(
+      PLAYER_ID_KEY,
+      LEGACY_PLAYER_ID_KEY,
+    )?.trim();
     if (existing) {
       return existing;
     }
@@ -46,9 +67,14 @@ export function getOrCreatePlayerId(): string {
 export function getStoredSession(): StoredSession {
   const playerId = getOrCreatePlayerId();
   try {
-    const rawRoomCode = window.localStorage.getItem(ROOM_CODE_KEY)?.trim() ?? '';
-    const rawNickname = window.localStorage.getItem(NICKNAME_KEY) ?? '';
-    const rawMode = window.localStorage.getItem(SESSION_MODE_KEY);
+    const rawRoomCode =
+      readWithLegacyFallback(ROOM_CODE_KEY, LEGACY_ROOM_CODE_KEY)?.trim() ?? '';
+    const rawNickname =
+      readWithLegacyFallback(NICKNAME_KEY, LEGACY_NICKNAME_KEY) ?? '';
+    const rawMode = readWithLegacyFallback(
+      SESSION_MODE_KEY,
+      LEGACY_SESSION_MODE_KEY,
+    );
     const mode: SessionMode = rawMode === 'HUB' ? 'HUB' : 'PLAYER';
 
     return {
@@ -95,6 +121,8 @@ export function clearRoomSession(): void {
   try {
     window.localStorage.removeItem(ROOM_CODE_KEY);
     window.localStorage.removeItem(SESSION_MODE_KEY);
+    window.localStorage.removeItem(LEGACY_ROOM_CODE_KEY);
+    window.localStorage.removeItem(LEGACY_SESSION_MODE_KEY);
   } catch {
     // Ignore storage errors
   }

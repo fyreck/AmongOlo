@@ -169,7 +169,7 @@ export function useRoomRealtime({
 
     channelStatusRef.current = 'JOINING';
     const channel = client
-      .channel(`blackout-room-${roomId}`)
+      .channel(`amongolo-room-${roomId}`)
       .on(
         'postgres_changes',
         {

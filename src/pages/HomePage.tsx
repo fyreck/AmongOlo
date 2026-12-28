@@ -1,7 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, Monitor } from 'lucide-react';
+import { AlertTriangle, Download, Monitor } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { OtpCodeInput } from '@/components/ui/OtpCodeInput';
+import { usePwaInstall } from '@/hooks/usePwaInstall';
 import { haptics } from '@/lib/haptics';
 import {
   createRoomWithHost,
@@ -41,6 +42,10 @@ export function HomePage({
   const [hubModalOpen, setHubModalOpen] = useState(false);
   const [hubCode, setHubCode] = useState('');
   const [hubError, setHubError] = useState<string | null>(null);
+  const [iosInstallModalOpen, setIosInstallModalOpen] = useState(false);
+
+  const { isStandalone, canInstallPrompt, isIosInstallable, promptInstall } =
+    usePwaInstall();
 
   const nicknameInputRef = useRef<HTMLInputElement | null>(null);
   const isBusy = busyAction !== null;
@@ -162,7 +167,7 @@ export function HomePage({
     <div className="min-h-screen w-full max-w-md mx-auto px-page-margin py-gutter-xl flex flex-col justify-between gap-section">
       <header className="pt-gutter-md flex flex-col items-center text-center gap-gutter-xs">
         <h1 className="font-display text-display-lg-mobile text-on-background">
-          BLACKOUT
+          AmongOlo
         </h1>
         <span className="font-code text-label-sm uppercase text-on-surface-variant">
           LIVE STEALTH GAME
@@ -273,6 +278,27 @@ export function HomePage({
             />
             <span>{busyAction === 'hub' ? 'APERTURA HUB' : 'APRI HUB TAVOLO'}</span>
           </Button>
+
+          {!isStandalone && (canInstallPrompt || isIosInstallable) && (
+            <Button
+              variant="secondary"
+              disabled={isBusy}
+              onClick={() => {
+                haptics.tap();
+                if (canInstallPrompt) {
+                  void promptInstall();
+                  return;
+                }
+                setIosInstallModalOpen(true);
+              }}
+            >
+              <Download
+                className="w-5 h-5 text-on-surface-variant shrink-0"
+                aria-hidden="true"
+              />
+              <span>INSTALLA APP</span>
+            </Button>
+          )}
         </div>
       </footer>
 
@@ -340,6 +366,56 @@ export function HomePage({
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {iosInstallModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ios-install-dialog-title"
+          className="fixed inset-0 z-30 bg-background flex items-center justify-center px-page-margin"
+        >
+          <div className="w-full max-w-md bg-surface border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-lg">
+            <header className="flex flex-col gap-gutter-xs">
+              <h2
+                id="ios-install-dialog-title"
+                className="font-headline text-headline-md text-on-surface"
+              >
+                Installa AmongOlo
+              </h2>
+              <p className="font-code text-label-sm uppercase text-on-surface-variant">
+                IOS / SAFARI
+              </p>
+            </header>
+
+            <ol className="flex flex-col gap-gutter-sm font-body text-body-md text-on-surface list-decimal list-inside">
+              <li>
+                Tocca <span className="font-code text-on-background">Condividi</span> nella barra di Safari.
+              </li>
+              <li>
+                Seleziona{' '}
+                <span className="font-code text-on-background">
+                  Aggiungi alla schermata Home
+                </span>
+                .
+              </li>
+              <li>
+                Conferma con <span className="font-code text-on-background">Aggiungi</span> in alto a destra.
+              </li>
+            </ol>
+
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                haptics.tap();
+                setIosInstallModalOpen(false);
+              }}
+            >
+              CHIUDI
+            </Button>
           </div>
         </div>
       )}
