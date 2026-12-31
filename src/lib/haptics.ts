@@ -24,6 +24,9 @@ export const haptics = {
   minigameError: () => trigger(40),
   minigameComplete: () => trigger(80),
   holdTick: (step: 0 | 1 | 2 | 3 | 4) => trigger(HOLD_PATTERNS[step]),
+  shakeTick: () => trigger(12),
+  simonPad: (padIndex: number) => trigger(18 + padIndex * 8),
+  swipeTick: () => trigger(14),
 
   // Crew & Impostor Gameplay
   deadHoldTick: (step: 0 | 1 | 2 | 3) => trigger(DEAD_HOLD_PATTERNS[step]),

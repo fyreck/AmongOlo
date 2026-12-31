@@ -1,23 +1,123 @@
 import type { ComponentType } from 'react';
+import { AlibiMinigame } from '@/minigames/AlibiMinigame';
+import { BalanceMinigame } from '@/minigames/BalanceMinigame';
+import { BlindTimerMinigame } from '@/minigames/BlindTimerMinigame';
 import { HoldMinigame } from '@/minigames/HoldMinigame';
+import { IrlChallengeMinigame } from '@/minigames/IrlChallengeMinigame';
+import { PostItMinigame } from '@/minigames/PostItMinigame';
 import { SequenceMinigame } from '@/minigames/SequenceMinigame';
+import { ShakeMinigame } from '@/minigames/ShakeMinigame';
+import { SimonMinigame } from '@/minigames/SimonMinigame';
+import { StatueMinigame } from '@/minigames/StatueMinigame';
+import { SwipeCardMinigame } from '@/minigames/SwipeCardMinigame';
 import { TimingMinigame } from '@/minigames/TimingMinigame';
 import { WiresMinigame } from '@/minigames/WiresMinigame';
-import type { MinigameProps } from '@/minigames/types';
+import type { MinigameCategory, MinigameProps } from '@/minigames/types';
 
-export type { MinigameProps };
+export type { MinigameCategory, MinigameProps };
 
 export interface MinigameDefinition {
   id: string;
   title: string;
+  category: MinigameCategory;
+  shortDescription: string;
+  requiresPostItCode?: boolean;
   component: ComponentType<MinigameProps>;
 }
 
 export const MINIGAMES: readonly MinigameDefinition[] = [
-  { id: 'WIRES', title: 'Ricollega i cavi', component: WiresMinigame },
-  { id: 'TIMING', title: 'Calibra sensore', component: TimingMinigame },
-  { id: 'SEQUENCE', title: 'Inserisci codice', component: SequenceMinigame },
-  { id: 'HOLD', title: 'Stabilizza sistema', component: HoldMinigame },
+  {
+    id: 'WIRES',
+    title: 'Ricollega i cavi',
+    category: 'CLASSIC',
+    shortDescription: 'Collega i quattro terminali corrispondenti da sinistra a destra.',
+    component: WiresMinigame,
+  },
+  {
+    id: 'TIMING',
+    title: 'Calibra sensore',
+    category: 'CLASSIC',
+    shortDescription: 'Ferma il cursore dentro la fascia verde per tre volte di fila.',
+    component: TimingMinigame,
+  },
+  {
+    id: 'SEQUENCE',
+    title: 'Inserisci codice',
+    category: 'CLASSIC',
+    shortDescription: 'Tocca in ordine crescente tutti i numeri da 1 a 9.',
+    component: SequenceMinigame,
+  },
+  {
+    id: 'HOLD',
+    title: 'Stabilizza sistema',
+    category: 'CLASSIC',
+    shortDescription: 'Mantieni premuto il pulsante centrale per 5 secondi continui.',
+    component: HoldMinigame,
+  },
+  {
+    id: 'SWIPE',
+    title: 'Striscia il badge',
+    category: 'PHONE',
+    shortDescription: 'Trascina la tessera nel lettore alla velocità giusta.',
+    component: SwipeCardMinigame,
+  },
+  {
+    id: 'BALANCE',
+    title: 'Mano ferma',
+    category: 'PHONE',
+    shortDescription: 'Tieni il puntino dentro il cerchio verde per 4 secondi continui.',
+    component: BalanceMinigame,
+  },
+  {
+    id: 'SHAKE',
+    title: 'Ricarica dinamo',
+    category: 'PHONE',
+    shortDescription: 'Agita il telefono (o tocca il pulsante) fino al 100%.',
+    component: ShakeMinigame,
+  },
+  {
+    id: 'BLIND_TIMER',
+    title: 'Timer alla cieca',
+    category: 'PHONE',
+    shortDescription: 'Conta a mente e ferma il cronometro nascosto vicino a 5.0 secondi.',
+    component: BlindTimerMinigame,
+  },
+  {
+    id: 'SIMON',
+    title: 'Ripeti il segnale',
+    category: 'PHONE',
+    shortDescription: 'Memorizza e ripeti la sequenza di pulsanti luminosi e vibrazioni.',
+    component: SimonMinigame,
+  },
+  {
+    id: 'POSTIT',
+    title: 'Caccia al post-it',
+    category: 'IRL',
+    shortDescription: 'Trova il codice a 4 cifre nascosto nella stanza e digitalo.',
+    requiresPostItCode: true,
+    component: PostItMinigame,
+  },
+  {
+    id: 'STATUE',
+    title: 'Scansione statua',
+    category: 'IRL',
+    shortDescription: 'Mantieni la posa assegnata immobile per 7 secondi.',
+    component: StatueMinigame,
+  },
+  {
+    id: 'ALIBI',
+    title: 'Alibi incrociato',
+    category: 'IRL',
+    shortDescription: 'Inserisci il codice alibi di un altro giocatore vivo nella stanza.',
+    component: AlibiMinigame,
+  },
+  {
+    id: 'IRL_CHALLENGE',
+    title: 'Micro-sfida di casa',
+    category: 'IRL',
+    shortDescription: 'Esegui la piccola azione fisica assegnata alla stanza e conferma.',
+    component: IrlChallengeMinigame,
+  },
 ];
 
 export function getMinigameById(id: string): MinigameDefinition | undefined {

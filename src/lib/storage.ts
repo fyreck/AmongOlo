@@ -65,7 +65,6 @@ export function getOrCreatePlayerId(): string {
 }
 
 export function getStoredSession(): StoredSession {
-  const playerId = getOrCreatePlayerId();
   try {
     const rawRoomCode =
       readWithLegacyFallback(ROOM_CODE_KEY, LEGACY_ROOM_CODE_KEY)?.trim() ?? '';
@@ -78,14 +77,12 @@ export function getStoredSession(): StoredSession {
     const mode: SessionMode = rawMode === 'HUB' ? 'HUB' : 'PLAYER';
 
     return {
-      playerId,
       roomCode: rawRoomCode ? rawRoomCode.toUpperCase() : null,
       nickname: rawNickname,
       mode,
     };
   } catch {
     return {
-      playerId,
       roomCode: null,
       nickname: '',
       mode: 'PLAYER',

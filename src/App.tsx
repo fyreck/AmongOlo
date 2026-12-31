@@ -7,15 +7,19 @@ import {
   checkAndApplyVictory,
   endMatchBySabotage,
   fetchRoomSnapshot,
+  leaveHub,
   type RoomSnapshot,
 } from '@/lib/roomService';
 import {
   clearRoomSession,
-  getOrCreatePlayerId,
   getStoredSession,
   saveRoomSession,
 } from '@/lib/storage';
-import { isSupabaseConfigured } from '@/lib/supabase';
+import {
+  ensureAnonymousSession,
+  isSupabaseConfigured,
+  supabase,
+} from '@/lib/supabase';
 import { CrewGameplayPage } from '@/pages/CrewGameplayPage';
 import { EndedPage } from '@/pages/EndedPage';
 import { HomePage } from '@/pages/HomePage';
@@ -24,6 +28,7 @@ import { ImpostorGameplayPage } from '@/pages/ImpostorGameplayPage';
 import { LobbyPage } from '@/pages/LobbyPage';
 import { MeetingPage } from '@/pages/MeetingPage';
 import { MeetingResultPage } from '@/pages/MeetingResultPage';
+import { MinigameTestPage } from '@/pages/MinigameTestPage';
 import { RevealPage } from '@/pages/RevealPage';
 import type { Player, Room, SessionMode, Task, Vote } from '@/types';
 
@@ -421,32 +426,59 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
   );
 }
 
+function isTestRoute(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return (
+    window.location.pathname === '/test' ||
+    new URLSearchParams(window.location.search).has('test')
+  );
+}
+
 export default function App() {
-  const [playerId] = useState<string>(() => getOrCreatePlayerId());
+  const [testModeOpen, setTestModeOpen] = useState<boolean>(isTestRoute);
+  const [playerId, setPlayerId] = useState<string>('');
   const [nickname, setNickname] = useState<string>(
     () => getStoredSession().nickname,
   );
   const [session, setSession] = useState<ActiveSession | null>(null);
-  const [isRestoring, setIsRestoring] = useState<boolean>(() => {
-    const stored = getStoredSession();
-    return Boolean(stored.roomCode && isSupabaseConfigured);
-  });
+  const [isRestoring, setIsRestoring] = useState<boolean>(isSupabaseConfigured);
   const [homeNotice, setHomeNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     const stored = getStoredSession();
 
-    if (!stored.roomCode || !isSupabaseConfigured) {
+    if (!isSupabaseConfigured || !supabase) {
       setIsRestoring(false);
       return () => {
         active = false;
       };
     }
 
+    const { data: authSubscription } = supabase.auth.onAuthStateChange(
+      (_event, nextSession) => {
+        if (!active) {
+          return;
+        }
+        setPlayerId(nextSession?.user?.id ?? '');
+      },
+    );
+
     const restore = async () => {
       try {
-        const snapshot = await fetchRoomSnapshot(stored.roomCode!);
+        const uid = await ensureAnonymousSession();
+        if (!active) {
+          return;
+        }
+        setPlayerId(uid);
+
+        if (!stored.roomCode) {
+          return;
+        }
+
+        const snapshot = await fetchRoomSnapshot(stored.roomCode);
         if (!active) {
           return;
         }
@@ -466,9 +498,7 @@ export default function App() {
           return;
         }
 
-        const stillInRoom = snapshot.players.some(
-          (p) => p.id === stored.playerId,
-        );
+        const stillInRoom = snapshot.players.some((p) => p.id === uid);
         if (!stillInRoom) {
           clearRoomSession();
           setHomeNotice('Non sei più presente nella stanza salvata');
@@ -480,12 +510,18 @@ export default function App() {
           mode: 'PLAYER',
           snapshot,
         });
-      } catch {
+      } catch (err) {
         if (!active) {
           return;
         }
-        clearRoomSession();
-        setHomeNotice('Impossibile riconnettersi alla stanza salvata');
+        if (stored.roomCode) {
+          clearRoomSession();
+        }
+        setHomeNotice(
+          err instanceof Error
+            ? err.message
+            : 'Impossibile inizializzare la sessione',
+        );
       } finally {
         if (active) {
           setIsRestoring(false);
@@ -497,11 +533,19 @@ export default function App() {
 
     return () => {
       active = false;
+      authSubscription.subscription.unsubscribe();
     };
   }, []);
 
   const handleSessionReady = useCallback(
     (snapshot: RoomSnapshot, mode: SessionMode, nextNickname?: string) => {
+      if (supabase) {
+        void supabase.auth.getSession().then(({ data }) => {
+          if (data.session?.user?.id) {
+            setPlayerId(data.session.user.id);
+          }
+        });
+      }
       saveRoomSession({
         roomCode: snapshot.room.code,
         nickname: nextNickname,
@@ -520,11 +564,37 @@ export default function App() {
     [],
   );
 
-  const handleExitSession = useCallback((notice?: string) => {
-    clearRoomSession();
-    setSession(null);
-    setHomeNotice(notice ?? null);
+  const handleExitSession = useCallback(
+    (notice?: string) => {
+      if (session?.mode === 'HUB') {
+        void leaveHub(session.snapshot.room.id).catch(() => {
+          // Ignore network errors while exiting hub
+        });
+      }
+      clearRoomSession();
+      setSession(null);
+      setHomeNotice(notice ?? null);
+    },
+    [session],
+  );
+
+  const handleOpenTestMode = useCallback(() => {
+    setTestModeOpen(true);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/test') {
+      window.history.replaceState(null, '', '/test');
+    }
   }, []);
+
+  const handleCloseTestMode = useCallback(() => {
+    setTestModeOpen(false);
+    if (typeof window !== 'undefined' && isTestRoute()) {
+      window.history.replaceState(null, '', '/');
+    }
+  }, []);
+
+  if (testModeOpen) {
+    return <MinigameTestPage onExit={handleCloseTestMode} />;
+  }
 
   if (isRestoring) {
     return (
@@ -557,6 +627,7 @@ export default function App() {
       notice={homeNotice}
       onDismissNotice={() => setHomeNotice(null)}
       onSessionReady={handleSessionReady}
+      onOpenTestMode={handleOpenTestMode}
     />
   );
 }

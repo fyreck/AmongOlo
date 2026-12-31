@@ -44,6 +44,8 @@ export interface RoomSettings {
   rooms: string[];
   tasksPerPlayer: number;
   meetingTime: number;
+  postItEnabled: boolean;
+  roomCodes: Record<string, string>;
 }
 
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
@@ -52,6 +54,8 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   rooms: ['Cucina', 'Garage', 'Bagno', 'Salotto', 'Cantina'],
   tasksPerPlayer: 4,
   meetingTime: 120,
+  postItEnabled: false,
+  roomCodes: {},
 };
 
 export interface Room {
@@ -84,7 +88,6 @@ export interface Player {
 }
 
 export interface StoredSession {
-  playerId: string;
   roomCode: string | null;
   nickname: string;
   mode: SessionMode;
@@ -95,7 +98,55 @@ export const MAX_IMPOSTORS = 3;
 export const MIN_COOLDOWN = 15;
 export const MAX_COOLDOWN = 90;
 export const COOLDOWN_STEP = 5;
+export const MIN_TASKS_PER_PLAYER = 2;
+export const MAX_TASKS_PER_PLAYER = 8;
 export const MIN_PLAYERS_TO_START = 3;
+
+const FOUR_DIGIT_CODE_REGEX = /^\d{4}$/;
+
+export function generateFourDigitCode(): string {
+  let value: number;
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    value = 1000 + (arr[0] % 9000);
+  } else {
+    value = 1000 + Math.floor(Math.random() * 9000);
+  }
+  return String(value);
+}
+
+export function ensureRoomCodes(
+  rooms: readonly string[],
+  existing?: Record<string, string>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  const used = new Set<string>();
+
+  for (const roomName of rooms) {
+    const candidate = existing?.[roomName]?.trim();
+    if (candidate && FOUR_DIGIT_CODE_REGEX.test(candidate) && !used.has(candidate)) {
+      result[roomName] = candidate;
+      used.add(candidate);
+    }
+  }
+
+  for (const roomName of rooms) {
+    if (result[roomName]) {
+      continue;
+    }
+    let next = generateFourDigitCode();
+    let guard = 0;
+    while (used.has(next) && guard < 100) {
+      next = generateFourDigitCode();
+      guard += 1;
+    }
+    result[roomName] = next;
+    used.add(next);
+  }
+
+  return result;
+}
 
 export function getMaxImpostorsForPlayers(playerCount: number): number {
   return Math.max(
@@ -132,7 +183,7 @@ export function normalizeRoomSettings(
     typeof raw?.tasksPerPlayer === 'number' &&
     Number.isFinite(raw.tasksPerPlayer) &&
     raw.tasksPerPlayer >= 1
-      ? Math.round(raw.tasksPerPlayer)
+      ? clamp(Math.round(raw.tasksPerPlayer), 1, MAX_TASKS_PER_PLAYER)
       : DEFAULT_ROOM_SETTINGS.tasksPerPlayer;
 
   const meetingTime =
@@ -140,11 +191,27 @@ export function normalizeRoomSettings(
       ? raw.meetingTime
       : DEFAULT_ROOM_SETTINGS.meetingTime;
 
+  const postItEnabled = Boolean(raw?.postItEnabled);
+
+  const roomCodes: Record<string, string> = {};
+  if (raw?.roomCodes && typeof raw.roomCodes === 'object') {
+    for (const [key, value] of Object.entries(raw.roomCodes)) {
+      if (typeof key === 'string' && typeof value === 'string') {
+        const trimmed = value.trim();
+        if (FOUR_DIGIT_CODE_REGEX.test(trimmed)) {
+          roomCodes[key] = trimmed;
+        }
+      }
+    }
+  }
+
   return {
     impostors: clamp(impostorsValue, MIN_IMPOSTORS, MAX_IMPOSTORS),
     cooldown: clamp(cooldownValue, MIN_COOLDOWN, MAX_COOLDOWN),
     rooms: roomsValue.length > 0 ? roomsValue : [...DEFAULT_ROOM_SETTINGS.rooms],
     tasksPerPlayer,
     meetingTime,
+    postItEnabled,
+    roomCodes,
   };
 }

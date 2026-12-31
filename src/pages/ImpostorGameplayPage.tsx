@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Circle, Crosshair, Lock, Zap } from 'lucide-react';
+import { AlibiCodeBadge } from '@/components/game/AlibiCodeBadge';
 import { ConfirmActionButton } from '@/components/game/ConfirmActionButton';
 import { HostResetButton } from '@/components/game/HostResetButton';
 import { SabotageBanner } from '@/components/game/SabotageBanner';
@@ -281,13 +282,19 @@ export function ImpostorGameplayPage({
             </span>
           </div>
 
-          {isHost && (
-            <HostResetButton
-              roomId={room.id}
-              onResetComplete={onResetToLobby}
-              onError={setError}
-            />
-          )}
+          <div className="flex items-center gap-gutter-sm shrink-0">
+            {!isGhost && (
+              <AlibiCodeBadge room={room} players={players} playerId={playerId} />
+            )}
+
+            {isHost && (
+              <HostResetButton
+                roomId={room.id}
+                onResetComplete={onResetToLobby}
+                onError={setError}
+              />
+            )}
+          </div>
         </div>
       </header>
 
@@ -476,6 +483,10 @@ export function ImpostorGameplayPage({
       <TaskMinigameModal
         task={selectedTask}
         roomId={room.id}
+        room={room}
+        players={players}
+        playerId={playerId}
+        playerStatus={currentPlayer?.status ?? 'ALIVE'}
         onTaskCompleted={onTaskUpdated}
         onClose={() => setSelectedTask(null)}
       />

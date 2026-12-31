@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { AlertTriangle, Check, Circle } from 'lucide-react';
+import { AlibiCodeBadge } from '@/components/game/AlibiCodeBadge';
 import { ConfirmActionButton } from '@/components/game/ConfirmActionButton';
 import { HostResetButton } from '@/components/game/HostResetButton';
 import { SabotageBanner } from '@/components/game/SabotageBanner';
@@ -302,13 +303,19 @@ export function CrewGameplayPage({
             </span>
           </div>
 
-          {isHost && (
-            <HostResetButton
-              roomId={room.id}
-              onResetComplete={onResetToLobby}
-              onError={setError}
-            />
-          )}
+          <div className="flex items-center gap-gutter-sm shrink-0">
+            {playerStatus === 'ALIVE' && (
+              <AlibiCodeBadge room={room} players={players} playerId={playerId} />
+            )}
+
+            {isHost && (
+              <HostResetButton
+                roomId={room.id}
+                onResetComplete={onResetToLobby}
+                onError={setError}
+              />
+            )}
+          </div>
         </div>
       </header>
 
@@ -448,6 +455,10 @@ export function CrewGameplayPage({
       <TaskMinigameModal
         task={selectedTask}
         roomId={room.id}
+        room={room}
+        players={players}
+        playerId={playerId}
+        playerStatus={playerStatus}
         onTaskCompleted={onTaskUpdated}
         onClose={() => setSelectedTask(null)}
       />

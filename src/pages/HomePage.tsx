@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, Download, Monitor } from 'lucide-react';
+import { AlertTriangle, Download, Gamepad2, Monitor } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { OtpCodeInput } from '@/components/ui/OtpCodeInput';
 import { usePwaInstall } from '@/hooks/usePwaInstall';
@@ -24,6 +24,7 @@ interface HomePageProps {
     mode: SessionMode,
     nickname?: string,
   ) => void;
+  onOpenTestMode: () => void;
 }
 
 export function HomePage({
@@ -32,6 +33,7 @@ export function HomePage({
   notice,
   onDismissNotice,
   onSessionReady,
+  onOpenTestMode,
 }: HomePageProps) {
   const [roomCode, setRoomCode] = useState('');
   const [nickname, setNickname] = useState(initialNickname);
@@ -277,6 +279,21 @@ export function HomePage({
               aria-hidden="true"
             />
             <span>{busyAction === 'hub' ? 'APERTURA HUB' : 'APRI HUB TAVOLO'}</span>
+          </Button>
+
+          <Button
+            variant="secondary"
+            disabled={isBusy}
+            onClick={() => {
+              haptics.tap();
+              onOpenTestMode();
+            }}
+          >
+            <Gamepad2
+              className="w-5 h-5 text-on-surface-variant shrink-0"
+              aria-hidden="true"
+            />
+            <span>TESTA MINI-GIOCHI</span>
           </Button>
 
           {!isStandalone && (canInstallPrompt || isIosInstallable) && (

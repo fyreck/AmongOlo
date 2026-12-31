@@ -3,9 +3,12 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  Eye,
+  EyeOff,
   LogOut,
   Minus,
   Plus,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -20,9 +23,12 @@ import {
 import {
   COOLDOWN_STEP,
   MAX_COOLDOWN,
+  MAX_TASKS_PER_PLAYER,
   MIN_COOLDOWN,
   MIN_IMPOSTORS,
   MIN_PLAYERS_TO_START,
+  MIN_TASKS_PER_PLAYER,
+  ensureRoomCodes,
   getMaxImpostorsForPlayers,
   type Player,
   type Room,
@@ -60,6 +66,8 @@ export function LobbyPage({
   const [isStarting, setIsStarting] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [kickingId, setKickingId] = useState<string | null>(null);
+  const [showPostItCodes, setShowPostItCodes] = useState(false);
+  const [codeDrafts, setCodeDrafts] = useState<Record<string, string>>({});
 
   const copyTimerRef = useRef<number | null>(null);
   const addRoomInputRef = useRef<HTMLInputElement | null>(null);
@@ -144,9 +152,14 @@ export function LobbyPage({
 
     setNewRoomName('');
     setAddingRoom(false);
+    const nextRooms = [...settings.rooms, trimmed];
+    const nextCodes = settings.postItEnabled
+      ? ensureRoomCodes(nextRooms, settings.roomCodes)
+      : settings.roomCodes;
     await applySettingsUpdate({
       ...settings,
-      rooms: [...settings.rooms, trimmed],
+      rooms: nextRooms,
+      roomCodes: nextCodes,
     });
   };
 
@@ -156,9 +169,14 @@ export function LobbyPage({
       return;
     }
 
+    const nextRooms = settings.rooms.filter((item) => item !== roomName);
+    const nextCodes = settings.postItEnabled
+      ? ensureRoomCodes(nextRooms, settings.roomCodes)
+      : settings.roomCodes;
     await applySettingsUpdate({
       ...settings,
-      rooms: settings.rooms.filter((item) => item !== roomName),
+      rooms: nextRooms,
+      roomCodes: nextCodes,
     });
   };
 
@@ -188,6 +206,61 @@ export function LobbyPage({
       ...settings,
       cooldown: nextValue,
     });
+  };
+
+  const handleChangeTasksPerPlayer = async (delta: number) => {
+    const nextValue = Math.min(
+      MAX_TASKS_PER_PLAYER,
+      Math.max(MIN_TASKS_PER_PLAYER, settings.tasksPerPlayer + delta),
+    );
+    if (nextValue === settings.tasksPerPlayer) {
+      return;
+    }
+    await applySettingsUpdate({
+      ...settings,
+      tasksPerPlayer: nextValue,
+    });
+  };
+
+  const handleTogglePostIt = async () => {
+    const enabling = !settings.postItEnabled;
+    if (enabling) {
+      setShowPostItCodes(true);
+      setCodeDrafts({});
+      await applySettingsUpdate({
+        ...settings,
+        postItEnabled: true,
+        roomCodes: ensureRoomCodes(settings.rooms, settings.roomCodes),
+      });
+      return;
+    }
+    setShowPostItCodes(false);
+    await applySettingsUpdate({
+      ...settings,
+      postItEnabled: false,
+    });
+  };
+
+  const handleRegeneratePostItCodes = async () => {
+    setCodeDrafts({});
+    await applySettingsUpdate({
+      ...settings,
+      roomCodes: ensureRoomCodes(settings.rooms, {}),
+    });
+  };
+
+  const handlePostItCodeChange = (roomName: string, raw: string) => {
+    const cleaned = raw.replace(/\D/g, '').slice(0, 4);
+    setCodeDrafts((prev) => ({ ...prev, [roomName]: cleaned }));
+    if (cleaned.length === 4) {
+      void applySettingsUpdate({
+        ...settings,
+        roomCodes: {
+          ...settings.roomCodes,
+          [roomName]: cleaned,
+        },
+      });
+    }
   };
 
   const handleKick = async (target: Player) => {
@@ -546,7 +619,159 @@ export function LobbyPage({
               </span>
             )}
           </div>
+
+          <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm col-span-2">
+            <span className="font-code text-label-sm uppercase text-on-surface-variant">
+              TASK
+            </span>
+            {isHost ? (
+              <div className="flex items-center justify-between gap-gutter-xs">
+                <button
+                  type="button"
+                  disabled={
+                    isUpdatingSettings ||
+                    settings.tasksPerPlayer <= MIN_TASKS_PER_PLAYER
+                  }
+                  aria-label="Riduci numero task"
+                  onClick={() => void handleChangeTasksPerPlayer(-1)}
+                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <Minus className="w-5 h-5" aria-hidden="true" />
+                </button>
+                <span className="font-code text-headline-md text-on-surface tabular-nums">
+                  {settings.tasksPerPlayer}
+                </span>
+                <button
+                  type="button"
+                  disabled={
+                    isUpdatingSettings ||
+                    settings.tasksPerPlayer >= MAX_TASKS_PER_PLAYER
+                  }
+                  aria-label="Aumenta numero task"
+                  onClick={() => void handleChangeTasksPerPlayer(1)}
+                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <Plus className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <span className="font-code text-headline-md text-on-surface tabular-nums min-h-[44px] flex items-center">
+                {settings.tasksPerPlayer}
+              </span>
+            )}
+          </div>
         </section>
+
+        {(isHost || settings.postItEnabled) && (
+          <section
+            className="bg-surface border border-outline rounded-md p-gutter-md flex flex-col gap-gutter-md"
+            aria-label="Caccia al post-it"
+          >
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <div className="flex flex-col gap-gutter-xs">
+                <h2 className="font-code text-label-sm uppercase text-on-surface-variant">
+                  CACCIA AL POST-IT
+                </h2>
+                <span className="font-body text-body-md text-on-surface">
+                  {isHost
+                    ? 'Codici nascosti nelle stanze (senza NFC)'
+                    : 'CACCIA AL POST-IT: ATTIVA'}
+                </span>
+              </div>
+
+              {isHost && (
+                <button
+                  type="button"
+                  disabled={isUpdatingSettings}
+                  aria-pressed={settings.postItEnabled}
+                  onClick={() => void handleTogglePostIt()}
+                  className={`min-h-[44px] px-gutter-md rounded border font-code text-label-sm uppercase shrink-0 transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 ${
+                    settings.postItEnabled
+                      ? 'bg-success border-success text-on-success'
+                      : 'bg-surface-container border-outline text-on-surface-variant'
+                  }`}
+                >
+                  {settings.postItEnabled ? 'ATTIVA' : 'DISATTIVA'}
+                </button>
+              )}
+            </div>
+
+            {isHost && settings.postItEnabled && (
+              <div className="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-outline">
+                <div className="grid grid-cols-2 gap-gutter-sm">
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    onClick={() => {
+                      haptics.tap();
+                      setShowPostItCodes((prev) => !prev);
+                    }}
+                  >
+                    {showPostItCodes ? (
+                      <EyeOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {showPostItCodes ? 'NASCONDI CODICI' : 'MOSTRA CODICI'}
+                    </span>
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    disabled={isUpdatingSettings}
+                    onClick={() => void handleRegeneratePostItCodes()}
+                  >
+                    <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>RIGENERA</span>
+                  </Button>
+                </div>
+
+                {showPostItCodes && (
+                  <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
+                    {settings.rooms.map((roomName) => {
+                      const displayedCode =
+                        codeDrafts[roomName] ?? settings.roomCodes[roomName] ?? '';
+                      return (
+                        <label
+                          key={roomName}
+                          className="flex items-center justify-between gap-gutter-md bg-background border border-outline rounded px-gutter-md py-gutter-xs"
+                        >
+                          <span className="font-body text-body-md text-on-surface truncate">
+                            {roomName}
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={4}
+                            value={displayedCode}
+                            placeholder="0000"
+                            aria-label={`Codice post-it ${roomName}`}
+                            onChange={(event) =>
+                              handlePostItCodeChange(roomName, event.target.value)
+                            }
+                            onBlur={() => {
+                              const draft = codeDrafts[roomName];
+                              if (draft !== undefined && draft.length !== 4) {
+                                setCodeDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[roomName];
+                                  return next;
+                                });
+                              }
+                            }}
+                            className="min-h-[44px] w-24 bg-surface border border-outline focus:border-outline-focus focus:ring-0 focus:outline-none rounded px-gutter-sm font-code text-headline-md text-center text-on-background tabular-nums transition-colors duration-state-change ease-state-change"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
       </main>
 
       <footer className="fixed bottom-0 inset-x-0 z-20 bg-background border-t border-outline">

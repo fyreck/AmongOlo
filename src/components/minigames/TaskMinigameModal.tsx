@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { computeRoomAlibiCodes, getOwnAlibiCode } from '@/lib/alibiCodes';
 import { haptics } from '@/lib/haptics';
 import { completeTask } from '@/lib/roomService';
 import { getMinigameById } from '@/minigames/registry';
-import type { Task } from '@/types';
+import type { MinigameContext } from '@/minigames/types';
+import type { Player, PlayerStatus, Room, Task } from '@/types';
 
 interface TaskMinigameModalProps {
   task: Task | null;
   roomId: string;
+  room?: Room;
+  players?: Player[];
+  playerId?: string;
+  playerStatus?: PlayerStatus;
   onTaskCompleted: (updated: Task) => void;
   onClose: () => void;
 }
@@ -16,6 +22,10 @@ interface TaskMinigameModalProps {
 export function TaskMinigameModal({
   task,
   roomId,
+  room,
+  players,
+  playerId,
+  playerStatus,
   onTaskCompleted,
   onClose,
 }: TaskMinigameModalProps) {
@@ -82,6 +92,40 @@ export function TaskMinigameModal({
     }, 500);
   }, [onClose, onTaskCompleted, roomId, task]);
 
+  const alibiEntries = useMemo(() => {
+    if (!room || !players || players.length === 0) {
+      return [];
+    }
+    return computeRoomAlibiCodes(
+      room.id,
+      room.round_started_at ?? room.created_at,
+      players,
+    );
+  }, [players, room]);
+
+  const minigameContext = useMemo<MinigameContext | undefined>(() => {
+    if (!task) {
+      return undefined;
+    }
+    const effectivePlayerId = playerId ?? task.player_id;
+    const ownAlibiCode = getOwnAlibiCode(alibiEntries, effectivePlayerId) ?? undefined;
+    return {
+      taskId: task.id,
+      location: task.location,
+      isFake: task.is_fake,
+      playerStatus: playerStatus ?? 'ALIVE',
+      playerId: effectivePlayerId,
+      postItCode: room?.settings.roomCodes[task.location],
+      ownAlibiCode,
+      alibiParticipants: alibiEntries.map((entry) => ({
+        id: entry.playerId,
+        name: entry.name,
+        status: entry.status,
+        code: entry.code,
+      })),
+    };
+  }, [alibiEntries, playerId, playerStatus, room, task]);
+
   if (!task) {
     return null;
   }
@@ -145,7 +189,11 @@ export function TaskMinigameModal({
             </span>
           </div>
         ) : MinigameComponent ? (
-          <MinigameComponent key={task.id} onComplete={handleComplete} />
+          <MinigameComponent
+            key={task.id}
+            onComplete={handleComplete}
+            context={minigameContext}
+          />
         ) : (
           <div className="w-full bg-surface border border-primary rounded-md p-gutter-lg flex flex-col items-center text-center gap-gutter-md">
             <AlertTriangle

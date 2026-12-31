@@ -207,29 +207,13 @@ export function useRoomRealtime({
       .on(
         'postgres_changes',
         {
-          event: '*',
+          event: 'INSERT',
           schema: 'public',
           table: 'players',
           filter: `room_id=eq.${roomId}`,
         },
         (payload) => {
           if (!mountedRef.current) {
-            return;
-          }
-
-          if (payload.eventType === 'DELETE') {
-            const deletedId = (payload.old as Partial<Player> | null)?.id;
-            if (!deletedId) {
-              void refreshSnapshot();
-              return;
-            }
-
-            if (mode === 'PLAYER' && deletedId === playerId) {
-              onKickedRef.current();
-              return;
-            }
-
-            setPlayers((prev) => prev.filter((p) => p.id !== deletedId));
             return;
           }
 
@@ -245,6 +229,63 @@ export function useRoomRealtime({
               : [...prev, record];
             return sortPlayersByJoinTime(next);
           });
+        },
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'players',
+          filter: `room_id=eq.${roomId}`,
+        },
+        (payload) => {
+          if (!mountedRef.current) {
+            return;
+          }
+
+          const record = payload.new as Player | undefined;
+          if (!record || !record.id) {
+            return;
+          }
+
+          setPlayers((prev) => {
+            const exists = prev.some((p) => p.id === record.id);
+            const next = exists
+              ? prev.map((p) => (p.id === record.id ? record : p))
+              : [...prev, record];
+            return sortPlayersByJoinTime(next);
+          });
+        },
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'players',
+        },
+        (payload) => {
+          if (!mountedRef.current) {
+            return;
+          }
+
+          const deletedId = (payload.old as Partial<Player> | null)?.id;
+          if (!deletedId) {
+            void refreshSnapshot();
+            return;
+          }
+
+          if (mode === 'PLAYER' && deletedId === playerId) {
+            onKickedRef.current();
+            return;
+          }
+
+          setPlayers((prev) =>
+            prev.some((p) => p.id === deletedId)
+              ? prev.filter((p) => p.id !== deletedId)
+              : prev,
+          );
         },
       )
       .on(
