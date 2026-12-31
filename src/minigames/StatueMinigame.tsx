@@ -19,9 +19,9 @@ const STATUE_POSES = [
 ] as const;
 
 const PREP_DURATION_MS = 2000;
-const SCAN_DURATION_MS = 7000;
-const SOFT_DELTA_THRESHOLD = 3.5;
-const HARD_DELTA_THRESHOLD = 6.0;
+const SCAN_DURATION_MS = 9000;
+const SOFT_DELTA_THRESHOLD = 2.0;
+const HARD_DELTA_THRESHOLD = 3.8;
 
 function pickPoseIndex(taskId: string | undefined): number {
   const source = taskId ?? 'statue-default';
@@ -222,7 +222,7 @@ export function StatueMinigame({ onComplete, context }: MinigameProps) {
 
       {phase === 'idle' && (
         <Button variant="primary" onClick={() => void handleStart()}>
-          AVVIA SCANSIONE (7s)
+          AVVIA SCANSIONE (9s)
         </Button>
       )}
 
@@ -260,7 +260,7 @@ export function StatueMinigame({ onComplete, context }: MinigameProps) {
           label="TIENI PREMUTO E RESTA IMMOBILE"
           holdingLabel="SCANSIONE MANUALE"
           doneLabel="STATUA CONFERMATA"
-          instruction="SENSORE ASSENTE • TIENI PREMUTO 7s IN POSA"
+          instruction="SENSORE ASSENTE • TIENI PREMUTO 9s IN POSA"
           onComplete={onComplete}
         />
       )}

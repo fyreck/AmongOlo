@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
-const HOLD_DURATION_MS = 5000;
+const HOLD_DURATION_MS = 7500;
 const RING_RADIUS = 98;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
@@ -67,20 +67,6 @@ export function HoldMinigame({ onComplete }: MinigameProps) {
       const next = Math.min(1, elapsed / HOLD_DURATION_MS);
       setProgress(next);
 
-      if (elapsed >= 4000 && hapticStepRef.current < 4) {
-        hapticStepRef.current = 4;
-        haptics.holdTick(4);
-      } else if (elapsed >= 3000 && hapticStepRef.current < 3) {
-        hapticStepRef.current = 3;
-        haptics.holdTick(3);
-      } else if (elapsed >= 2000 && hapticStepRef.current < 2) {
-        hapticStepRef.current = 2;
-        haptics.holdTick(2);
-      } else if (elapsed >= 1000 && hapticStepRef.current < 1) {
-        hapticStepRef.current = 1;
-        haptics.holdTick(1);
-      }
-
       if (next >= 1) {
         completedRef.current = true;
         rafRef.current = null;
@@ -89,6 +75,12 @@ export function HoldMinigame({ onComplete }: MinigameProps) {
         setIsDone(true);
         onComplete();
         return;
+      }
+
+      const quarter = Math.min(4, Math.floor(next * 5)) as 0 | 1 | 2 | 3 | 4;
+      if (quarter > hapticStepRef.current) {
+        hapticStepRef.current = quarter;
+        haptics.holdTick(quarter);
       }
 
       rafRef.current = window.requestAnimationFrame(step);
@@ -164,7 +156,7 @@ export function HoldMinigame({ onComplete }: MinigameProps) {
       </div>
 
       <span className="font-code text-label-sm uppercase text-on-surface-variant text-center">
-        NON RILASCIARE PER 5 SECONDI CONTINUI
+        NON RILASCIARE PER 7.5 SECONDI CONTINUI
       </span>
     </div>
   );

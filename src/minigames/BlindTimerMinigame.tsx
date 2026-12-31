@@ -4,9 +4,9 @@ import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
 const TARGET_SEC = 5.0;
-const VISIBLE_SEC = 1.2;
-const MIN_ACCEPTED_SEC = 4.2;
-const MAX_ACCEPTED_SEC = 5.8;
+const VISIBLE_SEC = 1.0;
+const MIN_ACCEPTED_SEC = 4.65;
+const MAX_ACCEPTED_SEC = 5.35;
 
 type TimerPhase = 'idle' | 'running' | 'result_fail' | 'result_ok';
 
@@ -104,7 +104,7 @@ export function BlindTimerMinigame({ onComplete }: MinigameProps) {
           OBIETTIVO
         </span>
         <span className="font-code text-headline-md text-on-surface tabular-nums">
-          {TARGET_SEC.toFixed(1)}s (FINESTRA 4.2s – 5.8s)
+          {TARGET_SEC.toFixed(1)}s (FINESTRA 4.65s – 5.35s)
         </span>
       </div>
 
@@ -123,7 +123,7 @@ export function BlindTimerMinigame({ onComplete }: MinigameProps) {
               ? feedback
               : phase === 'result_fail'
                 ? feedback
-                : 'IL DISPLAY SI OSCURA DOPO 1.2s'}
+                : 'IL DISPLAY SI OSCURA DOPO 1.0s'}
         </span>
       </div>
 

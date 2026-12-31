@@ -8,11 +8,11 @@ interface DeviceMotionPermissionConstructor {
 }
 
 const SEGMENTS = 10;
-const SHAKE_DELTA_THRESHOLD = 14;
+const SHAKE_DELTA_THRESHOLD = 18;
 const SHAKE_DEBOUNCE_MS = 140;
-const SHAKE_GAIN = 9;
-const TAP_GAIN = 7;
-const DECAY_PER_SEC = 3.5;
+const SHAKE_GAIN = 6;
+const TAP_GAIN = 4.5;
+const DECAY_PER_SEC = 9;
 
 export function ShakeMinigame({ onComplete }: MinigameProps) {
   const [started, setStarted] = useState(false);

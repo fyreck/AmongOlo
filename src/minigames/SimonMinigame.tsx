@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
-const ROUND_LENGTHS = [3, 4] as const;
+const ROUND_LENGTHS = [4, 5, 6] as const;
 const PAD_COUNT = 4;
-const ON_MS = 450;
-const GAP_MS = 200;
+const ON_MS = 340;
+const GAP_MS = 150;
 
 function generateSequence(length: number): number[] {
   const seq: number[] = [];

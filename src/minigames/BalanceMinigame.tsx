@@ -7,15 +7,15 @@ interface DeviceOrientationPermissionConstructor {
   requestPermission?: () => Promise<'granted' | 'denied'>;
 }
 
-const TARGET_HOLD_MS = 4000;
-const DECAY_RATE = 0.6;
+const TARGET_HOLD_MS = 5500;
+const DECAY_RATE = 1.2;
 const ARENA_SIZE = 220;
 const ARENA_CENTER = ARENA_SIZE / 2;
 const OUTER_RING_RADIUS = 100;
 const OUTER_CIRCUMFERENCE = 2 * Math.PI * OUTER_RING_RADIUS;
 const MAX_DOT_RADIUS = 74;
-const SAFE_DOT_RADIUS = 29; // approx ±7° out of ±18°
-const MAX_TILT_DEG = 18;
+const SAFE_DOT_RADIUS = 22;
+const MAX_TILT_DEG = 14;
 const SENSOR_DETECT_TIMEOUT_MS = 800;
 
 type BalancePhase = 'idle' | 'sensor' | 'touch' | 'done';
@@ -117,11 +117,11 @@ export function BalanceMinigame({ onComplete }: MinigameProps) {
         nextX = normX * MAX_DOT_RADIUS;
         nextY = normY * MAX_DOT_RADIUS;
       } else if (phaseRef.current === 'touch' && !draggingRef.current) {
-        driftPhaseRef.current += dtSec * 1.4;
+        driftPhaseRef.current += dtSec * 1.9;
         const angle = driftPhaseRef.current;
-        const pushSpeed = 38 * dtSec;
-        nextX += Math.cos(angle * 1.3) * pushSpeed + (nextX === 0 ? 12 * dtSec : Math.sign(nextX) * 14 * dtSec);
-        nextY += Math.sin(angle * 1.7) * pushSpeed + (nextY === 0 ? 8 * dtSec : Math.sign(nextY) * 14 * dtSec);
+        const pushSpeed = 54 * dtSec;
+        nextX += Math.cos(angle * 1.3) * pushSpeed + (nextX === 0 ? 12 * dtSec : Math.sign(nextX) * 22 * dtSec);
+        nextY += Math.sin(angle * 1.7) * pushSpeed + (nextY === 0 ? 8 * dtSec : Math.sign(nextY) * 22 * dtSec);
       }
 
       const dist = Math.hypot(nextX, nextY);
@@ -143,7 +143,7 @@ export function BalanceMinigame({ onComplete }: MinigameProps) {
           progressMsRef.current + dtSec * 1000,
         );
         const secStep = Math.floor(progressMsRef.current / 1000);
-        if (secStep > lastHapticSecRef.current && secStep < 4) {
+        if (secStep > lastHapticSecRef.current && secStep < 5) {
           lastHapticSecRef.current = secStep;
           haptics.minigameSequenceStep();
         }
@@ -276,7 +276,7 @@ export function BalanceMinigame({ onComplete }: MinigameProps) {
             TEST STABILITÀ
           </span>
           <p className="font-body text-body-md text-on-surface">
-            Mantieni il puntino dentro il cerchio verde per 4 secondi continui
+            Mantieni il puntino dentro il cerchio verde per 5.5 secondi continui
           </p>
         </div>
 

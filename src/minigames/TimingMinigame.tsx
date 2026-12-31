@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
-const TARGET_MIN = 38;
-const TARGET_MAX = 62;
-const REQUIRED_HITS = 3;
-const CURSOR_SPEED_PER_SEC = 95; // % per second
+const TARGET_MIN = 43;
+const TARGET_MAX = 57;
+const REQUIRED_HITS = 4;
+const CURSOR_SPEED_PER_SEC = 135; // % per second
 
 export function TimingMinigame({ onComplete }: MinigameProps) {
   const [cursorPos, setCursorPos] = useState(10);
@@ -110,7 +110,7 @@ export function TimingMinigame({ onComplete }: MinigameProps) {
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-gutter-sm">
+        <div className="grid grid-cols-4 gap-gutter-sm">
           {Array.from({ length: REQUIRED_HITS }, (_, idx) => (
             <div
               key={idx}

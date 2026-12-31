@@ -4,9 +4,9 @@ import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
 const START_THRESHOLD = 0.15;
-const COMPLETE_THRESHOLD = 0.88;
-const MIN_DURATION_MS = 380;
-const MAX_DURATION_MS = 1150;
+const COMPLETE_THRESHOLD = 0.92;
+const MIN_DURATION_MS = 520;
+const MAX_DURATION_MS = 880;
 
 type SwipeFeedback = 'idle' | 'fast' | 'slow' | 'incomplete' | 'ok';
 
@@ -211,7 +211,7 @@ export function SwipeCardMinigame({ onComplete }: MinigameProps) {
           {message}
         </span>
         <span className="font-code text-label-sm uppercase text-on-surface-variant tabular-nums">
-          FINESTRA IDEALE: 0.4s – 1.1s
+          FINESTRA IDEALE: 0.5s – 0.9s
         </span>
       </div>
     </div>

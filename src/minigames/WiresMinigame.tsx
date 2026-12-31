@@ -3,7 +3,7 @@ import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
 interface WireSpec {
-  id: 'A' | 'B' | 'C' | 'D';
+  id: 'A' | 'B' | 'C' | 'D' | 'E';
   color: string;
 }
 
@@ -12,12 +12,13 @@ const WIRES: readonly WireSpec[] = [
   { id: 'B', color: '#1E40AF' },
   { id: 'C', color: '#92400E' },
   { id: 'D', color: '#166534' },
+  { id: 'E', color: '#581C87' },
 ];
 
-const ROW_HEIGHT = 64;
-const ROW_GAP = 16;
-const TOTAL_HEIGHT = ROW_HEIGHT * 4 + ROW_GAP * 3; // 304
-const ROW_CENTERS = [32, 112, 192, 272] as const;
+const ROW_HEIGHT = 56;
+const ROW_GAP = 12;
+const TOTAL_HEIGHT = ROW_HEIGHT * 5 + ROW_GAP * 4; // 328
+const ROW_CENTERS = [28, 96, 164, 232, 300] as const;
 
 function shuffleWires(items: readonly WireSpec[]): WireSpec[] {
   const arr = [...items];
@@ -91,6 +92,8 @@ export function WiresMinigame({ onComplete }: MinigameProps) {
       return;
     }
 
+    setConnections([]);
+    setSelectedLeftId(null);
     setErrorRightId(id);
     haptics.minigameError();
     if (errorTimerRef.current !== null) {
@@ -98,7 +101,7 @@ export function WiresMinigame({ onComplete }: MinigameProps) {
     }
     errorTimerRef.current = window.setTimeout(() => {
       setErrorRightId(null);
-    }, 250);
+    }, 600);
   };
 
   return (
@@ -120,7 +123,7 @@ export function WiresMinigame({ onComplete }: MinigameProps) {
         className="w-full grid grid-cols-[80px_1fr_80px] items-stretch"
         style={{ height: `${TOTAL_HEIGHT}px` }}
       >
-        <div className="flex flex-col justify-between gap-[16px]">
+        <div className="flex flex-col justify-between gap-[12px]">
           {left.map((wire) => {
             const isConnected = connections.includes(wire.id);
             const isSelected = selectedLeftId === wire.id;
@@ -133,7 +136,7 @@ export function WiresMinigame({ onComplete }: MinigameProps) {
                 aria-label={`Terminale sinistro ${wire.id}`}
                 aria-pressed={isSelected}
                 style={{ backgroundColor: wire.color }}
-                className={`h-[64px] w-full rounded border-2 font-code text-headline-md text-on-primary flex items-center justify-center transition-colors duration-state-change ease-state-change touch-none focus-visible:outline-none ${
+                className={`h-[56px] w-full rounded border-2 font-code text-headline-md text-on-primary flex items-center justify-center transition-colors duration-state-change ease-state-change touch-none focus-visible:outline-none ${
                   isSelected
                     ? 'border-on-primary'
                     : isConnected
@@ -175,7 +178,7 @@ export function WiresMinigame({ onComplete }: MinigameProps) {
           })}
         </svg>
 
-        <div className="flex flex-col justify-between gap-[16px]">
+        <div className="flex flex-col justify-between gap-[12px]">
           {right.map((wire) => {
             const isConnected = connections.includes(wire.id);
             const isError = errorRightId === wire.id;
@@ -189,7 +192,7 @@ export function WiresMinigame({ onComplete }: MinigameProps) {
                 style={{
                   backgroundColor: isError ? '#B91C1C' : wire.color,
                 }}
-                className={`h-[64px] w-full rounded border-2 font-code text-headline-md text-on-primary flex items-center justify-center transition-colors duration-state-change ease-state-change touch-none focus-visible:outline-none ${
+                className={`h-[56px] w-full rounded border-2 font-code text-headline-md text-on-primary flex items-center justify-center transition-colors duration-state-change ease-state-change touch-none focus-visible:outline-none ${
                   isError
                     ? 'border-primary'
                     : isConnected
@@ -209,7 +212,7 @@ export function WiresMinigame({ onComplete }: MinigameProps) {
       <div className="min-h-[24px] text-center">
         {errorRightId && (
           <span className="font-code text-label-sm uppercase text-primary">
-            COLLEGAMENTO ERRATO
+            COLLEGAMENTO ERRATO • CIRCUITO RESETTATO
           </span>
         )}
       </div>

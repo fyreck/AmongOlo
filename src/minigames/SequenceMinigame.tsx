@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
-const TOTAL_NUMBERS = 9;
+const TOTAL_NUMBERS = 12;
 
 function createShuffledNumbers(): number[] {
   const arr = Array.from({ length: TOTAL_NUMBERS }, (_, i) => i + 1);
@@ -86,7 +86,7 @@ export function SequenceMinigame({ onComplete }: MinigameProps) {
               type="button"
               disabled={isDone}
               onPointerDown={() => handlePress(num)}
-              className={`min-h-[72px] aspect-square rounded border font-code text-display-lg-mobile tabular-nums flex items-center justify-center touch-none transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
+              className={`min-h-[64px] rounded border font-code text-display-lg-mobile tabular-nums flex items-center justify-center touch-none transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
                 isDone
                   ? 'bg-success border-success text-on-success'
                   : errorFlash
@@ -107,7 +107,7 @@ export function SequenceMinigame({ onComplete }: MinigameProps) {
           </span>
         ) : (
           <span className="font-code text-label-sm uppercase text-on-surface-variant">
-            TOCCA IN ORDINE DA 1 A 9
+            TOCCA IN ORDINE DA 1 A 12
           </span>
         )}
       </div>

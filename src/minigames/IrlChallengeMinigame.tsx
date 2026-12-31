@@ -98,11 +98,11 @@ export function IrlChallengeMinigame({ onComplete, context }: MinigameProps) {
       </div>
 
       <SilentHoldFallback
-        durationMs={3000}
+        durationMs={4000}
         label="MISSIONE ESEGUITA"
         holdingLabel="CONFERMA IN CORSO"
         doneLabel="SFIDA COMPLETATA"
-        instruction="TIENI PREMUTO 3s DOPO AVERLA FATTA"
+        instruction="TIENI PREMUTO 4s DOPO AVERLA FATTA"
         onComplete={onComplete}
       />
     </div>
