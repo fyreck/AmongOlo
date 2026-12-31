@@ -19,6 +19,9 @@ interface TaskMinigameModalProps {
   onClose: () => void;
 }
 
+const SHOW_POPUP_DELAY_MS = 750;
+const POPUP_VISIBLE_DURATION_MS = 1400;
+
 export function TaskMinigameModal({
   task,
   roomId,
@@ -29,10 +32,12 @@ export function TaskMinigameModal({
   onTaskCompleted,
   onClose,
 }: TaskMinigameModalProps) {
+  const [isFinishing, setIsFinishing] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const completingRef = useRef(false);
+  const popupTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
@@ -40,6 +45,9 @@ export function TaskMinigameModal({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (popupTimerRef.current !== null) {
+        window.clearTimeout(popupTimerRef.current);
+      }
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
       }
@@ -47,9 +55,14 @@ export function TaskMinigameModal({
   }, []);
 
   useEffect(() => {
+    setIsFinishing(false);
     setIsCompleted(false);
     setError(null);
     completingRef.current = false;
+    if (popupTimerRef.current !== null) {
+      window.clearTimeout(popupTimerRef.current);
+      popupTimerRef.current = null;
+    }
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
@@ -61,7 +74,7 @@ export function TaskMinigameModal({
       return;
     }
     completingRef.current = true;
-    setIsCompleted(true);
+    setIsFinishing(true);
     setError(null);
 
     haptics.minigameComplete();
@@ -85,11 +98,19 @@ export function TaskMinigameModal({
         );
       });
 
-    closeTimerRef.current = window.setTimeout(() => {
-      if (mountedRef.current) {
-        onClose();
+    popupTimerRef.current = window.setTimeout(() => {
+      popupTimerRef.current = null;
+      if (!mountedRef.current) {
+        return;
       }
-    }, 500);
+      setIsCompleted(true);
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        if (mountedRef.current) {
+          onClose();
+        }
+      }, POPUP_VISIBLE_DURATION_MS);
+    }, SHOW_POPUP_DELAY_MS);
   }, [onClose, onTaskCompleted, roomId, task]);
 
   const alibiEntries = useMemo(() => {
@@ -189,11 +210,13 @@ export function TaskMinigameModal({
             </span>
           </div>
         ) : MinigameComponent ? (
-          <MinigameComponent
-            key={task.id}
-            onComplete={handleComplete}
-            context={minigameContext}
-          />
+          <div className={isFinishing ? 'w-full pointer-events-none' : 'w-full'}>
+            <MinigameComponent
+              key={task.id}
+              onComplete={handleComplete}
+              context={minigameContext}
+            />
+          </div>
         ) : (
           <div className="w-full bg-surface border border-primary rounded-md p-gutter-lg flex flex-col items-center text-center gap-gutter-md">
             <AlertTriangle

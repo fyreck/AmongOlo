@@ -264,6 +264,17 @@ export function StatueMinigame({ onComplete, context }: MinigameProps) {
           onComplete={onComplete}
         />
       )}
+
+      {phase === 'done' && (
+        <div className="w-full bg-surface border-2 border-success rounded-md p-gutter-xl flex flex-col items-center gap-gutter-sm text-center">
+          <span className="font-display text-display-lg tabular-nums text-success">
+            0.0s
+          </span>
+          <span className="font-code text-label-sm uppercase text-success">
+            SCANSIONE COMPLETATA
+          </span>
+        </div>
+      )}
     </div>
   );
 }

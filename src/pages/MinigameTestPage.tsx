@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Circle, RotateCcw, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { haptics } from '@/lib/haptics';
@@ -33,6 +33,8 @@ const CATEGORY_SECTIONS: ReadonlyArray<{
   { key: 'IRL', label: 'VITA REALE' },
 ];
 
+const SHOW_POPUP_DELAY_MS = 750;
+
 export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
   const [selectedRoom, setSelectedRoom] = useState<string>(TEST_ROOMS[0]);
   const [playerStatus, setPlayerStatus] = useState<PlayerStatus>('ALIVE');
@@ -41,7 +43,24 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
     null,
   );
   const [runNonce, setRunNonce] = useState(0);
+  const [isFinishing, setIsFinishing] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
+
+  const completingRef = useRef(false);
+  const popupTimerRef = useRef<number | null>(null);
+
+  const clearPopupTimer = useCallback(() => {
+    if (popupTimerRef.current !== null) {
+      window.clearTimeout(popupTimerRef.current);
+      popupTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPopupTimer();
+    };
+  }, [clearPopupTimer]);
 
   const postItCode = SIMULATED_POST_IT_CODES[selectedRoom] ?? '2486';
 
@@ -81,6 +100,9 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
 
   const handleOpenMinigame = (definition: MinigameDefinition) => {
     haptics.tap();
+    clearPopupTimer();
+    completingRef.current = false;
+    setIsFinishing(false);
     setIsCompleted(false);
     setRunNonce((prev) => prev + 1);
     setActiveMinigame(definition);
@@ -88,25 +110,40 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
 
   const handleCloseModal = useCallback(() => {
     haptics.tap();
+    clearPopupTimer();
+    completingRef.current = false;
     setActiveMinigame(null);
+    setIsFinishing(false);
     setIsCompleted(false);
-  }, []);
+  }, [clearPopupTimer]);
 
   const handleRetry = () => {
     haptics.tap();
+    clearPopupTimer();
+    completingRef.current = false;
+    setIsFinishing(false);
     setIsCompleted(false);
     setRunNonce((prev) => prev + 1);
   };
 
   const handleComplete = useCallback(() => {
+    if (completingRef.current) {
+      return;
+    }
+    completingRef.current = true;
     haptics.minigameComplete();
-    setIsCompleted(true);
+    setIsFinishing(true);
     if (activeMinigame) {
       setCompletedIds((prev) =>
         prev.includes(activeMinigame.id) ? prev : [...prev, activeMinigame.id],
       );
     }
-  }, [activeMinigame]);
+    clearPopupTimer();
+    popupTimerRef.current = window.setTimeout(() => {
+      popupTimerRef.current = null;
+      setIsCompleted(true);
+    }, SHOW_POPUP_DELAY_MS);
+  }, [activeMinigame, clearPopupTimer]);
 
   const ActiveComponent = activeMinigame?.component ?? null;
 
@@ -332,11 +369,13 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
                 </div>
               </div>
             ) : ActiveComponent ? (
-              <ActiveComponent
-                key={`${activeMinigame.id}-${runNonce}`}
-                onComplete={handleComplete}
-                context={simulatedContext}
-              />
+              <div className={isFinishing ? 'w-full pointer-events-none' : 'w-full'}>
+                <ActiveComponent
+                  key={`${activeMinigame.id}-${runNonce}`}
+                  onComplete={handleComplete}
+                  context={simulatedContext}
+                />
+              </div>
             ) : null}
           </main>
         </div>

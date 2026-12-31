@@ -33,12 +33,14 @@ export function ShakeMinigame({ onComplete }: MinigameProps) {
     const next = Math.min(100, chargeRef.current + amount);
     chargeRef.current = next;
     setCharge(next);
-    haptics.shakeTick();
 
     if (next >= 100) {
       completedRef.current = true;
       onComplete();
+      return;
     }
+
+    haptics.shakeTick();
   };
 
   useEffect(() => {

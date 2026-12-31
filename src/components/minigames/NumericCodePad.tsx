@@ -28,7 +28,9 @@ export function NumericCodePad({
       return;
     }
     const next = `${value}${digit}`.slice(0, length);
-    haptics.tap();
+    if (!(next.length === length && onSubmit)) {
+      haptics.tap();
+    }
     onChange(next);
     if (next.length === length && onSubmit) {
       onSubmit(next);
@@ -60,7 +62,9 @@ export function NumericCodePad({
         event.preventDefault();
         if (value.length < length) {
           const next = `${value}${event.key}`.slice(0, length);
-          haptics.tap();
+          if (!(next.length === length && onSubmit)) {
+            haptics.tap();
+          }
           onChange(next);
           if (next.length === length && onSubmit) {
             onSubmit(next);

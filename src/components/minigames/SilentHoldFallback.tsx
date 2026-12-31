@@ -78,12 +78,6 @@ export function SilentHoldFallback({
       const next = Math.min(1, elapsed / durationMs);
       setProgress(next);
 
-      const quarter = Math.min(4, Math.floor(next * 5)) as 0 | 1 | 2 | 3 | 4;
-      if (quarter > hapticStepRef.current) {
-        hapticStepRef.current = quarter;
-        haptics.holdTick(quarter);
-      }
-
       if (next >= 1) {
         completedRef.current = true;
         rafRef.current = null;
@@ -92,6 +86,12 @@ export function SilentHoldFallback({
         setIsDone(true);
         onComplete();
         return;
+      }
+
+      const quarter = Math.min(4, Math.floor(next * 5)) as 0 | 1 | 2 | 3 | 4;
+      if (quarter > hapticStepRef.current) {
+        hapticStepRef.current = quarter;
+        haptics.holdTick(quarter);
       }
 
       rafRef.current = window.requestAnimationFrame(step);
