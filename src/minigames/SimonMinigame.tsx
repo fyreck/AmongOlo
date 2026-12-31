@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Circle, Diamond, Square, Triangle } from 'lucide-react';
 import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
@@ -6,6 +7,30 @@ const ROUND_LENGTHS = [4, 5, 6] as const;
 const PAD_COUNT = 4;
 const ON_MS = 340;
 const GAP_MS = 150;
+
+const PAD_SHAPES = [
+  { id: 0, label: 'Cerchio', Icon: Circle },
+  { id: 1, label: 'Quadrato', Icon: Square },
+  { id: 2, label: 'Triangolo', Icon: Triangle },
+  { id: 3, label: 'Rombo', Icon: Diamond },
+] as const;
+
+function shuffleOrder(previous?: readonly number[]): number[] {
+  const base = [0, 1, 2, 3];
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    const arr = [...base];
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    if (!previous || arr.every((val, idx) => val !== previous[idx])) {
+      return arr;
+    }
+  }
+  return previous ? [...previous].reverse() : base;
+}
 
 function generateSequence(length: number): number[] {
   const seq: number[] = [];
@@ -30,6 +55,7 @@ type SimonPhase = 'playback' | 'input' | 'error' | 'done';
 
 export function SimonMinigame({ onComplete }: MinigameProps) {
   const [roundIdx, setRoundIdx] = useState(0);
+  const [padOrder, setPadOrder] = useState<number[]>(() => shuffleOrder());
   const [sequence, setSequence] = useState<number[]>(() =>
     generateSequence(ROUND_LENGTHS[0]),
   );
@@ -90,6 +116,7 @@ export function SimonMinigame({ onComplete }: MinigameProps) {
 
       schedule(() => {
         if (!completedRef.current) {
+          setPadOrder((prev) => shuffleOrder(prev));
           setPhase('input');
         }
       }, cursor);
@@ -162,7 +189,7 @@ export function SimonMinigame({ onComplete }: MinigameProps) {
         ? 'SEQUENZA ERRATA • RIGUARDA'
         : phase === 'done'
           ? 'SEGNALE CONFERMATO'
-          : 'RIPETI IL SEGNALE';
+          : 'FORME MESCOLATE • RIPETI';
 
   const statusClass =
     phase === 'error'
@@ -183,7 +210,9 @@ export function SimonMinigame({ onComplete }: MinigameProps) {
       </div>
 
       <div className="grid grid-cols-2 gap-gutter-md">
-        {Array.from({ length: PAD_COUNT }, (_, pad) => {
+        {padOrder.map((pad) => {
+          const shape = PAD_SHAPES[pad];
+          const ShapeIcon = shape.Icon;
           const isLit = activePad === pad;
           const padClass = isLit
             ? activeTone === 'success'
@@ -202,10 +231,10 @@ export function SimonMinigame({ onComplete }: MinigameProps) {
                 event.preventDefault();
                 handlePadPress(pad);
               }}
-              aria-label={`Segnale ${pad + 1}`}
-              className={`min-h-[112px] aspect-square w-full rounded-md border-2 font-code text-display-lg-mobile tabular-nums touch-none flex items-center justify-center transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${padClass}`}
+              aria-label={shape.label}
+              className={`min-h-[112px] aspect-square w-full rounded-md border-2 touch-none flex items-center justify-center transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${padClass}`}
             >
-              {pad + 1}
+              <ShapeIcon className="w-12 h-12" strokeWidth={2.5} aria-hidden="true" />
             </button>
           );
         })}

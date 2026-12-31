@@ -86,7 +86,7 @@ export const MINIGAMES: readonly MinigameDefinition[] = [
     id: 'SIMON',
     title: 'Ripeti il segnale',
     category: 'PHONE',
-    shortDescription: 'Memorizza e ripeti la sequenza di pulsanti luminosi e vibrazioni.',
+    shortDescription: 'Memorizza la sequenza di forme che poi cambiano posizione.',
     component: SimonMinigame,
   },
   {
