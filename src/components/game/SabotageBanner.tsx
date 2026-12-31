@@ -2,7 +2,11 @@ import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { haptics } from '@/lib/haptics';
 import { toggleSabotageDefuser } from '@/lib/roomService';
-import type { Player, Room } from '@/types';
+import {
+  SABOTAGE_REQUIRED_PHONE_DEFUSERS,
+  type Player,
+  type Room,
+} from '@/types';
 
 interface SabotageBannerProps {
   room: Room;
@@ -34,6 +38,12 @@ export function SabotageBanner({
     aliveCrewIds.has(id),
   );
   const defuserCount = validDefusers.length;
+  const displayedPhoneCount = Math.min(
+    defuserCount,
+    SABOTAGE_REQUIRED_PHONE_DEFUSERS,
+  );
+  const phonesReady = defuserCount >= SABOTAGE_REQUIRED_PHONE_DEFUSERS;
+  const hubDefused = room.sabotage_hub_defused;
   const isUserDefusing = validDefusers.includes(playerId);
 
   const handleToggle = async () => {
@@ -75,6 +85,42 @@ export function SabotageBanner({
         </span>
       </div>
 
+      <div className="grid grid-cols-2 gap-gutter-sm">
+        <div
+          className={`bg-background border rounded px-gutter-sm py-gutter-xs flex items-center justify-between gap-gutter-xs ${
+            phonesReady ? 'border-success' : 'border-outline'
+          }`}
+        >
+          <span className="font-code text-label-sm uppercase text-on-surface-variant">
+            TELEFONI
+          </span>
+          <span
+            className={`font-code text-label-lg tabular-nums ${
+              phonesReady ? 'text-success' : 'text-on-surface'
+            }`}
+          >
+            {displayedPhoneCount}/{SABOTAGE_REQUIRED_PHONE_DEFUSERS}
+          </span>
+        </div>
+
+        <div
+          className={`bg-background border rounded px-gutter-sm py-gutter-xs flex items-center justify-between gap-gutter-xs ${
+            hubDefused ? 'border-success' : 'border-outline'
+          }`}
+        >
+          <span className="font-code text-label-sm uppercase text-on-surface-variant">
+            HUB TAVOLO
+          </span>
+          <span
+            className={`font-code text-label-lg tabular-nums ${
+              hubDefused ? 'text-success' : 'text-on-surface'
+            }`}
+          >
+            {hubDefused ? '1/1' : '0/1'}
+          </span>
+        </div>
+      </div>
+
       {canDefuse ? (
         <button
           type="button"
@@ -83,17 +129,19 @@ export function SabotageBanner({
           onClick={() => void handleToggle()}
           className={`min-h-[56px] w-full rounded border px-gutter-md py-gutter-sm font-label text-label-lg uppercase transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 ${
             isUserDefusing
-              ? 'bg-primary hover:bg-primary-hover border-primary text-on-primary'
+              ? 'bg-success hover:bg-success border-success text-on-success'
               : 'bg-surface-container hover:bg-background border-primary text-on-surface'
           }`}
         >
-          {isUserDefusing
-            ? `PRONTO • DISINNESCA (${defuserCount}/2)`
-            : `DISINNESCA (${defuserCount}/2)`}
+          {isUserDefusing && phonesReady && !hubDefused
+            ? 'TELEFONI OK • MANCA HUB'
+            : isUserDefusing
+              ? `PRONTO • TELEFONI (${displayedPhoneCount}/${SABOTAGE_REQUIRED_PHONE_DEFUSERS})`
+              : `DISINNESCA DA TELEFONO (${displayedPhoneCount}/${SABOTAGE_REQUIRED_PHONE_DEFUSERS})`}
         </button>
       ) : (
-        <div className="font-code text-label-sm uppercase text-on-surface-variant tabular-nums">
-          DISINNESCHI ATTIVI: {defuserCount} / 2
+        <div className="font-code text-label-sm uppercase text-on-surface-variant">
+          SERVONO 2 TELEFONI + 1 HUB
         </div>
       )}
     </div>

@@ -9,7 +9,7 @@ interface ConfirmActionButtonProps {
   onConfirm: () => void | Promise<void>;
 }
 
-const CONFIRM_TIMEOUT_MS = 3500;
+const CONFIRM_TIMEOUT_MS = 5000;
 
 export function ConfirmActionButton({
   label,

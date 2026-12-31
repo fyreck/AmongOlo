@@ -319,11 +319,7 @@ export function CrewGameplayPage({
         </div>
       </header>
 
-      <main
-        className={`flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-md ${
-          playerStatus === 'ALIVE' ? 'pb-48' : 'pb-gutter-xl'
-        }`}
-      >
+      <main className="flex-1 px-page-margin py-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md">
         {isSabotageActive && (
           <SabotageBanner
             room={room}
@@ -405,7 +401,7 @@ export function CrewGameplayPage({
       </main>
 
       {playerStatus === 'ALIVE' && (
-        <footer className="fixed bottom-0 inset-x-0 z-20 bg-background border-t border-outline">
+        <footer className="sticky bottom-0 z-20 w-full bg-background border-t border-outline">
           <div className="max-w-md mx-auto px-page-margin py-gutter-md flex flex-col gap-gutter-sm">
             <ConfirmActionButton
               label={emergencyLabel}

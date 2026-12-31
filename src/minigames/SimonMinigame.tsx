@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Circle, Diamond, Square, Triangle } from 'lucide-react';
 import { haptics } from '@/lib/haptics';
 import type { MinigameProps } from '@/minigames/types';
 
@@ -8,11 +7,11 @@ const PAD_COUNT = 4;
 const ON_MS = 340;
 const GAP_MS = 150;
 
-const PAD_SHAPES = [
-  { id: 0, label: 'Cerchio', Icon: Circle },
-  { id: 1, label: 'Quadrato', Icon: Square },
-  { id: 2, label: 'Triangolo', Icon: Triangle },
-  { id: 3, label: 'Rombo', Icon: Diamond },
+const PAD_NUMBERS = [
+  { id: 0, value: '1', label: 'Numero 1' },
+  { id: 1, value: '2', label: 'Numero 2' },
+  { id: 2, value: '3', label: 'Numero 3' },
+  { id: 3, value: '4', label: 'Numero 4' },
 ] as const;
 
 function shuffleOrder(previous?: readonly number[]): number[] {
@@ -189,7 +188,7 @@ export function SimonMinigame({ onComplete }: MinigameProps) {
         ? 'SEQUENZA ERRATA • RIGUARDA'
         : phase === 'done'
           ? 'SEGNALE CONFERMATO'
-          : 'FORME MESCOLATE • RIPETI';
+          : 'NUMERI MESCOLATI • RIPETI';
 
   const statusClass =
     phase === 'error'
@@ -211,8 +210,7 @@ export function SimonMinigame({ onComplete }: MinigameProps) {
 
       <div className="grid grid-cols-2 gap-gutter-md">
         {padOrder.map((pad) => {
-          const shape = PAD_SHAPES[pad];
-          const ShapeIcon = shape.Icon;
+          const item = PAD_NUMBERS[pad];
           const isLit = activePad === pad;
           const padClass = isLit
             ? activeTone === 'success'
@@ -231,10 +229,15 @@ export function SimonMinigame({ onComplete }: MinigameProps) {
                 event.preventDefault();
                 handlePadPress(pad);
               }}
-              aria-label={shape.label}
+              aria-label={item.label}
               className={`min-h-[112px] aspect-square w-full rounded-md border-2 touch-none flex items-center justify-center transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${padClass}`}
             >
-              <ShapeIcon className="w-12 h-12" strokeWidth={2.5} aria-hidden="true" />
+              <span
+                className="font-code text-[44px] font-bold leading-none tabular-nums"
+                aria-hidden="true"
+              >
+                {item.value}
+              </span>
             </button>
           );
         })}

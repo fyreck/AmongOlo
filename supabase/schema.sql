@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS public.rooms (
   meeting_ends_at timestamptz,
   sabotage_ends_at timestamptz,
   sabotage_defusers text[] NOT NULL DEFAULT '{}',
+  sabotage_hub_defused boolean NOT NULL DEFAULT false,
   winner text, -- CREW | IMPOSTORS
   win_reason text,
   round_started_at timestamptz,
@@ -653,7 +654,8 @@ BEGIN
     winner = v_winner,
     win_reason = v_reason,
     sabotage_ends_at = NULL,
-    sabotage_defusers = '{}'
+    sabotage_defusers = '{}',
+    sabotage_hub_defused = false
   WHERE id = p_room_id
     AND status IN ('PLAYING', 'VOTING')
   RETURNING * INTO v_room;
@@ -824,7 +826,8 @@ BEGIN
   UPDATE public.rooms
   SET
     sabotage_ends_at = pg_catalog.now() + interval '45 seconds',
-    sabotage_defusers = '{}'
+    sabotage_defusers = '{}',
+    sabotage_hub_defused = false
   WHERE id = p_room_id
     AND status = 'PLAYING'
     AND sabotage_ends_at IS NULL
@@ -898,16 +901,90 @@ BEGIN
     v_next := pg_catalog.array_append(v_valid, v_uid::text);
   END IF;
 
-  IF coalesce(pg_catalog.array_length(v_next, 1), 0) >= 2 THEN
+  IF coalesce(pg_catalog.array_length(v_next, 1), 0) >= 2
+     AND v_room.sabotage_hub_defused THEN
     UPDATE public.rooms
     SET
       sabotage_ends_at = NULL,
-      sabotage_defusers = '{}'
+      sabotage_defusers = '{}',
+      sabotage_hub_defused = false
     WHERE id = p_room_id
     RETURNING * INTO v_room;
   ELSE
     UPDATE public.rooms
     SET sabotage_defusers = v_next
+    WHERE id = p_room_id
+    RETURNING * INTO v_room;
+  END IF;
+
+  RETURN NEXT v_room;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.confirm_hub_sabotage_defuse(p_room_id uuid)
+RETURNS SETOF public.rooms
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_uid uuid;
+  v_is_hub boolean;
+  v_room public.rooms;
+  v_valid text[];
+BEGIN
+  v_uid := auth.uid();
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Non autenticato';
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.room_hubs
+    WHERE room_id = p_room_id
+      AND user_id = v_uid
+  ) INTO v_is_hub;
+
+  IF NOT v_is_hub THEN
+    RAISE EXCEPTION 'Solo l''Hub Tavolo può confermare il disinnesco';
+  END IF;
+
+  SELECT * INTO v_room
+  FROM public.rooms
+  WHERE id = p_room_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Stanza non trovata';
+  END IF;
+
+  IF v_room.status <> 'PLAYING' OR v_room.sabotage_ends_at IS NULL THEN
+    RETURN NEXT v_room;
+    RETURN;
+  END IF;
+
+  SELECT coalesce(pg_catalog.array_agg(DISTINCT d.id), '{}'::text[])
+  INTO v_valid
+  FROM pg_catalog.unnest(coalesce(v_room.sabotage_defusers, '{}'::text[])) AS d(id)
+  JOIN public.players p
+    ON p.id = d.id
+   AND p.room_id = p_room_id
+   AND p.role = 'CREW'
+   AND p.status = 'ALIVE';
+
+  IF coalesce(pg_catalog.array_length(v_valid, 1), 0) >= 2 THEN
+    UPDATE public.rooms
+    SET
+      sabotage_ends_at = NULL,
+      sabotage_defusers = '{}',
+      sabotage_hub_defused = false
+    WHERE id = p_room_id
+    RETURNING * INTO v_room;
+  ELSE
+    UPDATE public.rooms
+    SET
+      sabotage_defusers = v_valid,
+      sabotage_hub_defused = true
     WHERE id = p_room_id
     RETURNING * INTO v_room;
   END IF;
@@ -941,7 +1018,8 @@ BEGIN
     winner = 'IMPOSTORS',
     win_reason = 'Sabotaggio riuscito',
     sabotage_ends_at = NULL,
-    sabotage_defusers = '{}'
+    sabotage_defusers = '{}',
+    sabotage_hub_defused = false
   WHERE id = p_room_id
     AND status = 'PLAYING'
     AND sabotage_ends_at IS NOT NULL
@@ -1023,7 +1101,8 @@ BEGIN
     END IF;
   END IF;
 
-  v_meeting_seconds := pg_catalog.greatest(
+  -- GREATEST è un costrutto SQL, non una funzione di pg_catalog: niente prefisso
+  v_meeting_seconds := greatest(
     30,
     coalesce((v_room.settings->>'meetingTime')::int, 120)
   );
@@ -1039,7 +1118,8 @@ BEGIN
     meeting_reason = v_reason,
     meeting_ends_at = pg_catalog.now() + pg_catalog.make_interval(secs => v_meeting_seconds),
     sabotage_ends_at = NULL,
-    sabotage_defusers = '{}'
+    sabotage_defusers = '{}',
+    sabotage_hub_defused = false
   WHERE id = p_room_id
     AND status = 'PLAYING'
   RETURNING * INTO v_room;
@@ -1094,6 +1174,9 @@ GRANT EXECUTE ON FUNCTION public.start_sabotage(uuid) TO authenticated;
 
 REVOKE ALL ON FUNCTION public.toggle_sabotage_defuser(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.toggle_sabotage_defuser(uuid) TO authenticated;
+
+REVOKE ALL ON FUNCTION public.confirm_hub_sabotage_defuse(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.confirm_hub_sabotage_defuse(uuid) TO authenticated;
 
 REVOKE ALL ON FUNCTION public.end_match_by_sabotage(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.end_match_by_sabotage(uuid) TO authenticated;

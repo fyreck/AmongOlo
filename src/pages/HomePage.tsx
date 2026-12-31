@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, Download, Gamepad2, Monitor } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertTriangle, Download, Gamepad2, Link2, Monitor } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { OtpCodeInput } from '@/components/ui/OtpCodeInput';
 import { usePwaInstall } from '@/hooks/usePwaInstall';
@@ -17,6 +17,7 @@ import type { SessionMode } from '@/types';
 interface HomePageProps {
   playerId: string;
   initialNickname: string;
+  inviteRoomCode?: string | null;
   notice: string | null;
   onDismissNotice: () => void;
   onSessionReady: (
@@ -30,12 +31,13 @@ interface HomePageProps {
 export function HomePage({
   playerId,
   initialNickname,
+  inviteRoomCode = null,
   notice,
   onDismissNotice,
   onSessionReady,
   onOpenTestMode,
 }: HomePageProps) {
-  const [roomCode, setRoomCode] = useState('');
+  const [roomCode, setRoomCode] = useState(() => inviteRoomCode ?? '');
   const [nickname, setNickname] = useState(initialNickname);
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<'join' | 'create' | 'hub' | null>(
@@ -51,6 +53,16 @@ export function HomePage({
 
   const nicknameInputRef = useRef<HTMLInputElement | null>(null);
   const isBusy = busyAction !== null;
+
+  useEffect(() => {
+    if (!inviteRoomCode) {
+      return;
+    }
+    setRoomCode(inviteRoomCode);
+    if (!nicknameInputRef.current?.value.trim()) {
+      nicknameInputRef.current?.focus();
+    }
+  }, [inviteRoomCode]);
 
   const displayedError = error ?? notice;
 
@@ -192,6 +204,26 @@ export function HomePage({
               </span>
               <span className="font-body text-body-md text-on-surface-variant">
                 Imposta VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY in .env
+              </span>
+            </div>
+          </div>
+        )}
+
+        {inviteRoomCode && !displayedError && (
+          <div
+            role="status"
+            className="w-full bg-surface border border-success rounded p-gutter-md flex items-start gap-gutter-sm"
+          >
+            <Link2
+              className="w-5 h-5 text-success shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div className="flex flex-col gap-gutter-xs min-w-0">
+              <span className="font-code text-label-sm uppercase text-success">
+                INVITO STANZA {inviteRoomCode}
+              </span>
+              <span className="font-body text-body-md text-on-surface-variant">
+                Inserisci il tuo nickname per entrare in lobby
               </span>
             </div>
           </div>

@@ -86,7 +86,7 @@ export const MINIGAMES: readonly MinigameDefinition[] = [
     id: 'SIMON',
     title: 'Ripeti il segnale',
     category: 'PHONE',
-    shortDescription: 'Memorizza la sequenza di forme che poi cambiano posizione.',
+    shortDescription: 'Memorizza la sequenza di numeri che poi cambiano posizione.',
     component: SimonMinigame,
   },
   {

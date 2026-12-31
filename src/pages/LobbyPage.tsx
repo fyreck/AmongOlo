@@ -9,10 +9,12 @@ import {
   Minus,
   Plus,
   RefreshCw,
+  Share2,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { haptics } from '@/lib/haptics';
+import { buildRoomInviteUrl, copyTextToClipboard } from '@/lib/inviteLink';
 import {
   kickPlayer,
   leaveRoom,
@@ -59,10 +61,13 @@ export function LobbyPage({
   onLeftRoom,
 }: LobbyPageProps) {
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [addingRoom, setAddingRoom] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [isUpdatingSettings, setIsUpdatingSettings] = useState(false);
+  const [optimisticSettings, setOptimisticSettings] =
+    useState<RoomSettings | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [kickingId, setKickingId] = useState<string | null>(null);
@@ -70,14 +75,25 @@ export function LobbyPage({
   const [codeDrafts, setCodeDrafts] = useState<Record<string, string>>({});
 
   const copyTimerRef = useRef<number | null>(null);
+  const linkCopyTimerRef = useRef<number | null>(null);
   const addRoomInputRef = useRef<HTMLInputElement | null>(null);
+  // Latest desired settings (optimistic), readable synchronously by rapid clicks
+  const latestSettingsRef = useRef<RoomSettings>(room.settings);
+  const savingSettingsRef = useRef(false);
+  const queuedSettingsRef = useRef<RoomSettings | null>(null);
 
   const currentPlayer = players.find((p) => p.id === playerId) ?? null;
   const isHost = room.host_id === playerId || Boolean(currentPlayer?.is_host);
   const canStart = players.length >= MIN_PLAYERS_TO_START;
   const maxAllowedImpostors = getMaxImpostorsForPlayers(players.length);
-  const settings = room.settings;
+  const settings = optimisticSettings ?? room.settings;
   const displayedError = actionError ?? syncError;
+
+  useEffect(() => {
+    if (!savingSettingsRef.current) {
+      latestSettingsRef.current = room.settings;
+    }
+  }, [room.settings]);
 
   useEffect(() => {
     if (addingRoom) {
@@ -90,59 +106,120 @@ export function LobbyPage({
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (linkCopyTimerRef.current !== null) {
+        window.clearTimeout(linkCopyTimerRef.current);
+      }
     };
   }, []);
 
   const handleCopyCode = async () => {
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(room.code);
-      }
-      setCopied(true);
-      haptics.tap();
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-      }, 1500);
-    } catch {
+    const copiedOk = await copyTextToClipboard(room.code);
+    if (!copiedOk) {
       setActionError('Impossibile copiare il codice stanza');
+      return;
+    }
+    setCopied(true);
+    haptics.tap();
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+    }, 1500);
+  };
+
+  const handleShareInviteLink = async () => {
+    setActionError(null);
+    const inviteUrl = buildRoomInviteUrl(room.code);
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'AmongOlo',
+          text: `Entra nella mia stanza AmongOlo (${room.code})`,
+          url: inviteUrl,
+        });
+        haptics.tap();
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        // Fall back to clipboard copy when Web Share is unavailable/blocked
+      }
+    }
+
+    const copiedOk = await copyTextToClipboard(inviteUrl);
+    if (copiedOk) {
+      setLinkCopied(true);
+      haptics.tap();
+      if (linkCopyTimerRef.current !== null) {
+        window.clearTimeout(linkCopyTimerRef.current);
+      }
+      linkCopyTimerRef.current = window.setTimeout(() => {
+        setLinkCopied(false);
+      }, 2000);
+    } else {
+      setActionError('Impossibile copiare il link di invito');
     }
   };
 
   const applySettingsUpdate = async (nextSettings: RoomSettings) => {
-    if (!isHost || isUpdatingSettings) {
+    if (!isHost) {
+      return;
+    }
+
+    setActionError(null);
+    latestSettingsRef.current = nextSettings;
+    setOptimisticSettings(nextSettings);
+
+    // A save is already in flight: queue the latest value, it will be sent next
+    if (savingSettingsRef.current) {
+      queuedSettingsRef.current = nextSettings;
       return;
     }
 
     const previousRoom = room;
-    setActionError(null);
+    savingSettingsRef.current = true;
     setIsUpdatingSettings(true);
-    onRoomChange({ ...room, settings: nextSettings });
 
+    let toSave: RoomSettings | null = nextSettings;
+    let lastSaved: Room | null = null;
     try {
-      const updated = await updateRoomSettings(room.id, nextSettings);
-      onRoomChange(updated);
+      while (toSave) {
+        queuedSettingsRef.current = null;
+        lastSaved = await updateRoomSettings(room.id, toSave);
+        toSave = queuedSettingsRef.current;
+      }
+      if (lastSaved) {
+        latestSettingsRef.current = lastSaved.settings;
+        onRoomChange(lastSaved);
+      }
     } catch (err) {
-      onRoomChange(previousRoom);
+      queuedSettingsRef.current = null;
+      const fallback = lastSaved ?? previousRoom;
+      latestSettingsRef.current = fallback.settings;
+      onRoomChange(fallback);
       setActionError(
         err instanceof Error ? err.message : 'Errore salvataggio impostazioni',
       );
     } finally {
+      savingSettingsRef.current = false;
+      setOptimisticSettings(null);
       setIsUpdatingSettings(false);
     }
   };
 
   const handleAddRoomSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    const current = latestSettingsRef.current;
     const trimmed = newRoomName.trim();
     if (!trimmed) {
       setActionError('Inserisci il nome della stanza');
       return;
     }
 
-    const duplicate = settings.rooms.some(
+    const duplicate = current.rooms.some(
       (name) => name.toLowerCase() === trimmed.toLowerCase(),
     );
     if (duplicate) {
@@ -152,100 +229,106 @@ export function LobbyPage({
 
     setNewRoomName('');
     setAddingRoom(false);
-    const nextRooms = [...settings.rooms, trimmed];
-    const nextCodes = settings.postItEnabled
-      ? ensureRoomCodes(nextRooms, settings.roomCodes)
-      : settings.roomCodes;
+    const nextRooms = [...current.rooms, trimmed];
+    const nextCodes = current.postItEnabled
+      ? ensureRoomCodes(nextRooms, current.roomCodes)
+      : current.roomCodes;
     await applySettingsUpdate({
-      ...settings,
+      ...current,
       rooms: nextRooms,
       roomCodes: nextCodes,
     });
   };
 
   const handleRemoveRoom = async (roomName: string) => {
-    if (settings.rooms.length <= 1) {
+    const current = latestSettingsRef.current;
+    if (current.rooms.length <= 1) {
       setActionError('Serve almeno una stanza attiva');
       return;
     }
 
-    const nextRooms = settings.rooms.filter((item) => item !== roomName);
-    const nextCodes = settings.postItEnabled
-      ? ensureRoomCodes(nextRooms, settings.roomCodes)
-      : settings.roomCodes;
+    const nextRooms = current.rooms.filter((item) => item !== roomName);
+    const nextCodes = current.postItEnabled
+      ? ensureRoomCodes(nextRooms, current.roomCodes)
+      : current.roomCodes;
     await applySettingsUpdate({
-      ...settings,
+      ...current,
       rooms: nextRooms,
       roomCodes: nextCodes,
     });
   };
 
   const handleChangeImpostors = async (delta: number) => {
+    const current = latestSettingsRef.current;
     const nextValue = Math.min(
       maxAllowedImpostors,
-      Math.max(MIN_IMPOSTORS, settings.impostors + delta),
+      Math.max(MIN_IMPOSTORS, current.impostors + delta),
     );
-    if (nextValue === settings.impostors) {
+    if (nextValue === current.impostors) {
       return;
     }
     await applySettingsUpdate({
-      ...settings,
+      ...current,
       impostors: nextValue,
     });
   };
 
   const handleChangeCooldown = async (delta: number) => {
+    const current = latestSettingsRef.current;
     const nextValue = Math.min(
       MAX_COOLDOWN,
-      Math.max(MIN_COOLDOWN, settings.cooldown + delta),
+      Math.max(MIN_COOLDOWN, current.cooldown + delta),
     );
-    if (nextValue === settings.cooldown) {
+    if (nextValue === current.cooldown) {
       return;
     }
     await applySettingsUpdate({
-      ...settings,
+      ...current,
       cooldown: nextValue,
     });
   };
 
   const handleChangeTasksPerPlayer = async (delta: number) => {
+    const current = latestSettingsRef.current;
     const nextValue = Math.min(
       MAX_TASKS_PER_PLAYER,
-      Math.max(MIN_TASKS_PER_PLAYER, settings.tasksPerPlayer + delta),
+      Math.max(MIN_TASKS_PER_PLAYER, current.tasksPerPlayer + delta),
     );
-    if (nextValue === settings.tasksPerPlayer) {
+    if (nextValue === current.tasksPerPlayer) {
       return;
     }
     await applySettingsUpdate({
-      ...settings,
+      ...current,
       tasksPerPlayer: nextValue,
     });
   };
 
   const handleTogglePostIt = async () => {
-    const enabling = !settings.postItEnabled;
+    const current = latestSettingsRef.current;
+    const enabling = !current.postItEnabled;
     if (enabling) {
       setShowPostItCodes(true);
       setCodeDrafts({});
       await applySettingsUpdate({
-        ...settings,
+        ...current,
         postItEnabled: true,
-        roomCodes: ensureRoomCodes(settings.rooms, settings.roomCodes),
+        roomCodes: ensureRoomCodes(current.rooms, current.roomCodes),
       });
       return;
     }
     setShowPostItCodes(false);
     await applySettingsUpdate({
-      ...settings,
+      ...current,
       postItEnabled: false,
     });
   };
 
   const handleRegeneratePostItCodes = async () => {
+    const current = latestSettingsRef.current;
     setCodeDrafts({});
     await applySettingsUpdate({
-      ...settings,
-      roomCodes: ensureRoomCodes(settings.rooms, {}),
+      ...current,
+      roomCodes: ensureRoomCodes(current.rooms, {}),
     });
   };
 
@@ -253,10 +336,11 @@ export function LobbyPage({
     const cleaned = raw.replace(/\D/g, '').slice(0, 4);
     setCodeDrafts((prev) => ({ ...prev, [roomName]: cleaned }));
     if (cleaned.length === 4) {
+      const current = latestSettingsRef.current;
       void applySettingsUpdate({
-        ...settings,
+        ...current,
         roomCodes: {
-          ...settings.roomCodes,
+          ...current.roomCodes,
           [roomName]: cleaned,
         },
       });
@@ -325,57 +409,78 @@ export function LobbyPage({
 
   return (
     <div className="min-h-screen w-full max-w-md mx-auto flex flex-col">
-      <header className="px-page-margin pt-gutter-lg pb-gutter-md border-b border-outline flex items-center justify-between gap-gutter-md">
-        <div className="flex flex-col gap-gutter-xs">
-          <span className="font-code text-label-sm uppercase text-on-surface-variant">
-            CODICE STANZA
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleCopyCode()}
-            aria-label={`Copia codice stanza ${room.code}`}
-            className="flex items-center gap-gutter-sm text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus"
-          >
-            <span className="font-code text-code-otp text-on-background tabular-nums">
-              {room.code}
-            </span>
-            {copied ? (
-              <Check
-                className="w-5 h-5 text-success shrink-0"
-                aria-hidden="true"
-              />
-            ) : (
-              <Copy
-                className="w-5 h-5 text-on-surface-variant shrink-0"
-                aria-hidden="true"
-              />
-            )}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-gutter-md">
-          <div className="flex flex-col items-end gap-gutter-xs">
+      <header className="px-page-margin pt-gutter-lg pb-gutter-md border-b border-outline flex flex-col gap-gutter-md">
+        <div className="flex items-center justify-between gap-gutter-md">
+          <div className="flex flex-col gap-gutter-xs">
             <span className="font-code text-label-sm uppercase text-on-surface-variant">
-              GIOCATORI
+              CODICE STANZA
             </span>
-            <span className="font-code text-headline-md text-on-surface tabular-nums">
-              {players.length}
-            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopyCode()}
+              aria-label={`Copia codice stanza ${room.code}`}
+              className="flex items-center gap-gutter-sm text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus"
+            >
+              <span className="font-code text-code-otp text-on-background tabular-nums">
+                {room.code}
+              </span>
+              {copied ? (
+                <Check
+                  className="w-5 h-5 text-success shrink-0"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Copy
+                  className="w-5 h-5 text-on-surface-variant shrink-0"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
           </div>
 
-          <button
-            type="button"
-            disabled={isLeaving}
-            onClick={() => void handleLeave()}
-            aria-label="Esci dalla stanza"
-            className="min-h-[44px] min-w-[44px] bg-surface hover:bg-surface-container border border-outline rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40"
-          >
-            <LogOut className="w-5 h-5" aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-gutter-md">
+            <div className="flex flex-col items-end gap-gutter-xs">
+              <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                GIOCATORI
+              </span>
+              <span className="font-code text-headline-md text-on-surface tabular-nums">
+                {players.length}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={isLeaving}
+              onClick={() => void handleLeave()}
+              aria-label="Esci dalla stanza"
+              className="min-h-[44px] min-w-[44px] bg-surface hover:bg-surface-container border border-outline rounded flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40"
+            >
+              <LogOut className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
+
+        <Button
+          type="button"
+          variant="secondary"
+          size="compact"
+          onClick={() => void handleShareInviteLink()}
+        >
+          {linkCopied ? (
+            <>
+              <Check className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
+              <span>LINK INVITO COPIATO</span>
+            </>
+          ) : (
+            <>
+              <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>CONDIVIDI LINK INVITO</span>
+            </>
+          )}
+        </Button>
       </header>
 
-      <main className="flex-1 px-page-margin py-gutter-lg pb-36 flex flex-col gap-gutter-xl">
+      <main className="flex-1 px-page-margin py-gutter-lg pb-gutter-xl flex flex-col gap-gutter-xl">
         {displayedError && (
           <div
             role="alert"
@@ -456,7 +561,7 @@ export function LobbyPage({
                   <span>{roomName}</span>
                   <button
                     type="button"
-                    disabled={isUpdatingSettings || settings.rooms.length <= 1}
+                    disabled={settings.rooms.length <= 1}
                     aria-label={`Rimuovi stanza ${roomName}`}
                     onClick={() => void handleRemoveRoom(roomName)}
                     className="min-h-[36px] min-w-[36px] rounded flex items-center justify-center text-on-surface-variant hover:text-primary hover:bg-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
@@ -477,7 +582,6 @@ export function LobbyPage({
             {isHost && !addingRoom && (
               <button
                 type="button"
-                disabled={isUpdatingSettings}
                 onClick={() => {
                   setActionError(null);
                   setAddingRoom(true);
@@ -544,9 +648,7 @@ export function LobbyPage({
               <div className="flex items-center justify-between gap-gutter-xs">
                 <button
                   type="button"
-                  disabled={
-                    isUpdatingSettings || settings.impostors <= MIN_IMPOSTORS
-                  }
+                  disabled={settings.impostors <= MIN_IMPOSTORS}
                   aria-label="Riduci impostori"
                   onClick={() => void handleChangeImpostors(-1)}
                   className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
@@ -558,9 +660,7 @@ export function LobbyPage({
                 </span>
                 <button
                   type="button"
-                  disabled={
-                    isUpdatingSettings || settings.impostors >= maxAllowedImpostors
-                  }
+                  disabled={settings.impostors >= maxAllowedImpostors}
                   aria-label="Aumenta impostori"
                   onClick={() => void handleChangeImpostors(1)}
                   className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
@@ -589,9 +689,7 @@ export function LobbyPage({
               <div className="flex items-center justify-between gap-gutter-xs">
                 <button
                   type="button"
-                  disabled={
-                    isUpdatingSettings || settings.cooldown <= MIN_COOLDOWN
-                  }
+                  disabled={settings.cooldown <= MIN_COOLDOWN}
                   aria-label="Riduci cooldown"
                   onClick={() => void handleChangeCooldown(-COOLDOWN_STEP)}
                   className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
@@ -603,9 +701,7 @@ export function LobbyPage({
                 </span>
                 <button
                   type="button"
-                  disabled={
-                    isUpdatingSettings || settings.cooldown >= MAX_COOLDOWN
-                  }
+                  disabled={settings.cooldown >= MAX_COOLDOWN}
                   aria-label="Aumenta cooldown"
                   onClick={() => void handleChangeCooldown(COOLDOWN_STEP)}
                   className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
@@ -628,10 +724,7 @@ export function LobbyPage({
               <div className="flex items-center justify-between gap-gutter-xs">
                 <button
                   type="button"
-                  disabled={
-                    isUpdatingSettings ||
-                    settings.tasksPerPlayer <= MIN_TASKS_PER_PLAYER
-                  }
+                  disabled={settings.tasksPerPlayer <= MIN_TASKS_PER_PLAYER}
                   aria-label="Riduci numero task"
                   onClick={() => void handleChangeTasksPerPlayer(-1)}
                   className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
@@ -643,10 +736,7 @@ export function LobbyPage({
                 </span>
                 <button
                   type="button"
-                  disabled={
-                    isUpdatingSettings ||
-                    settings.tasksPerPlayer >= MAX_TASKS_PER_PLAYER
-                  }
+                  disabled={settings.tasksPerPlayer >= MAX_TASKS_PER_PLAYER}
                   aria-label="Aumenta numero task"
                   onClick={() => void handleChangeTasksPerPlayer(1)}
                   className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
@@ -682,8 +772,9 @@ export function LobbyPage({
               {isHost && (
                 <button
                   type="button"
-                  disabled={isUpdatingSettings}
-                  aria-pressed={settings.postItEnabled}
+                  role="switch"
+                  aria-checked={settings.postItEnabled}
+                  aria-label="Caccia al post-it"
                   onClick={() => void handleTogglePostIt()}
                   className={`min-h-[44px] px-gutter-md rounded border font-code text-label-sm uppercase shrink-0 transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 ${
                     settings.postItEnabled
@@ -691,7 +782,7 @@ export function LobbyPage({
                       : 'bg-surface-container border-outline text-on-surface-variant'
                   }`}
                 >
-                  {settings.postItEnabled ? 'ATTIVA' : 'DISATTIVA'}
+                  {settings.postItEnabled ? 'ON' : 'OFF'}
                 </button>
               )}
             </div>
@@ -720,7 +811,6 @@ export function LobbyPage({
                   <Button
                     variant="secondary"
                     size="compact"
-                    disabled={isUpdatingSettings}
                     onClick={() => void handleRegeneratePostItCodes()}
                   >
                     <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -774,7 +864,7 @@ export function LobbyPage({
         )}
       </main>
 
-      <footer className="fixed bottom-0 inset-x-0 z-20 bg-background border-t border-outline">
+      <footer className="sticky bottom-0 z-20 w-full bg-background border-t border-outline">
         <div className="max-w-md mx-auto px-page-margin py-gutter-md flex flex-col gap-gutter-sm">
           {isHost ? (
             <>

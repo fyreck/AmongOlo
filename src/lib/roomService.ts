@@ -116,6 +116,7 @@ export function normalizeRoom(row: Room): Room {
     sabotage_defusers: Array.isArray(row.sabotage_defusers)
       ? row.sabotage_defusers
       : [],
+    sabotage_hub_defused: Boolean(row.sabotage_hub_defused),
   };
 }
 
@@ -564,6 +565,7 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
       meeting_ends_at: null,
       sabotage_ends_at: null,
       sabotage_defusers: [],
+      sabotage_hub_defused: false,
     })
     .eq('id', freshRoom.id)
     .select('*')
@@ -655,6 +657,7 @@ export async function resetRoomToLobby(roomId: string): Promise<RoomSnapshot> {
       meeting_ends_at: null,
       sabotage_ends_at: null,
       sabotage_defusers: [],
+      sabotage_hub_defused: false,
     })
     .eq('id', roomId)
     .select('*')
@@ -777,6 +780,22 @@ export async function toggleSabotageDefuser(
     console.error('[AmongOlo:toggleSabotageDefuser] Errore update:', error);
     throw new Error(
       `Errore disinnesco sabotaggio: ${error?.message ?? 'Risposta vuota'}`,
+    );
+  }
+
+  return normalizeRoom(data as Room);
+}
+
+export async function confirmHubSabotageDefuse(roomId: string): Promise<Room> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .rpc('confirm_hub_sabotage_defuse', { p_room_id: roomId })
+    .single();
+
+  if (error || !data) {
+    console.error('[AmongOlo:confirmHubSabotageDefuse] Errore update:', error);
+    throw new Error(
+      `Errore disinnesco sabotaggio da Hub: ${error?.message ?? 'Risposta vuota'}`,
     );
   }
 
@@ -962,6 +981,7 @@ export async function finishMeetingResult(roomId: string): Promise<Room | null> 
         win_reason: victory.reason,
         sabotage_ends_at: null,
         sabotage_defusers: [],
+        sabotage_hub_defused: false,
       }
     : {
         status: 'PLAYING' as const,
@@ -970,6 +990,7 @@ export async function finishMeetingResult(roomId: string): Promise<Room | null> 
         meeting_ends_at: null,
         sabotage_ends_at: null,
         sabotage_defusers: [],
+        sabotage_hub_defused: false,
       };
 
   const { data: updatedData, error: updateError } = await client

@@ -180,7 +180,7 @@ export function MeetingPage({
         </div>
       </header>
 
-      <main className="flex-1 px-page-margin py-gutter-lg pb-32 flex flex-col gap-gutter-md">
+      <main className="flex-1 px-page-margin py-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md">
         {error && (
           <div
             role="alert"
@@ -292,7 +292,7 @@ export function MeetingPage({
         </div>
       </main>
 
-      <footer className="fixed bottom-0 inset-x-0 z-20 bg-background border-t border-outline">
+      <footer className="sticky bottom-0 z-20 w-full bg-background border-t border-outline">
         <div className="max-w-md mx-auto px-page-margin py-gutter-md">
           {!isAlive ? (
             <div className="min-h-[56px] w-full bg-surface border border-outline rounded flex items-center justify-center px-gutter-md">

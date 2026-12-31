@@ -198,6 +198,14 @@ export function useRoomRealtime({
             setRoom(normalized);
             setSyncError(null);
 
+            // Realtime DELETE events on tasks/votes can't be filtered by room,
+            // so they may never reach us: a lobby never has tasks or votes,
+            // clear them immediately to avoid showing the previous match.
+            if (statusChanged && normalized.status === 'LOBBY') {
+              setTasks([]);
+              setVotes([]);
+            }
+
             if (statusChanged) {
               void refreshSnapshot();
             }

@@ -4,9 +4,14 @@ import { useWakeLock } from '@/hooks/useWakeLock';
 import { evaluateVictory } from '@/lib/gameRules';
 import { haptics } from '@/lib/haptics';
 import {
+  clearInviteCodeFromUrl,
+  getInviteCodeFromUrl,
+} from '@/lib/inviteLink';
+import {
   checkAndApplyVictory,
   endMatchBySabotage,
   fetchRoomSnapshot,
+  joinRoomAsPlayer,
   leaveHub,
   type RoomSnapshot,
 } from '@/lib/roomService';
@@ -320,6 +325,7 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
         votes={votes}
         isRefreshing={isRefreshing}
         syncError={syncError}
+        onRoomUpdated={handleRoomUpdated}
         onSnapshotChange={applySnapshot}
         onExit={() => onExit()}
       />
@@ -438,6 +444,9 @@ function isTestRoute(): boolean {
 
 export default function App() {
   const [testModeOpen, setTestModeOpen] = useState<boolean>(isTestRoute);
+  const [inviteRoomCode, setInviteRoomCode] = useState<string | null>(
+    getInviteCodeFromUrl,
+  );
   const [playerId, setPlayerId] = useState<string>('');
   const [nickname, setNickname] = useState<string>(
     () => getStoredSession().nickname,
@@ -467,12 +476,78 @@ export default function App() {
     );
 
     const restore = async () => {
+      const inviteCode = getInviteCodeFromUrl();
       try {
         const uid = await ensureAnonymousSession();
         if (!active) {
           return;
         }
         setPlayerId(uid);
+
+        if (inviteCode) {
+          if (stored.roomCode === inviteCode && stored.mode === 'PLAYER') {
+            const existingSnapshot = await fetchRoomSnapshot(inviteCode);
+            if (!active) {
+              return;
+            }
+            if (
+              existingSnapshot &&
+              existingSnapshot.players.some((p) => p.id === uid)
+            ) {
+              clearInviteCodeFromUrl();
+              setInviteRoomCode(null);
+              setSession({
+                roomCode: existingSnapshot.room.code,
+                mode: 'PLAYER',
+                snapshot: existingSnapshot,
+              });
+              return;
+            }
+          }
+
+          const savedNickname = stored.nickname.trim();
+          if (savedNickname) {
+            try {
+              const snapshot = await joinRoomAsPlayer(
+                inviteCode,
+                uid,
+                savedNickname,
+              );
+              if (!active) {
+                return;
+              }
+              saveRoomSession({
+                roomCode: snapshot.room.code,
+                nickname: savedNickname,
+                mode: 'PLAYER',
+              });
+              clearInviteCodeFromUrl();
+              setInviteRoomCode(null);
+              setHomeNotice(null);
+              setSession({
+                roomCode: snapshot.room.code,
+                mode: 'PLAYER',
+                snapshot,
+              });
+            } catch (inviteErr) {
+              if (!active) {
+                return;
+              }
+              clearInviteCodeFromUrl();
+              setInviteRoomCode(inviteCode);
+              setHomeNotice(
+                inviteErr instanceof Error
+                  ? inviteErr.message
+                  : 'Impossibile entrare nella stanza',
+              );
+            }
+            return;
+          }
+
+          // First-time user without nickname: keep URL and pre-fill code
+          setInviteRoomCode(inviteCode);
+          return;
+        }
 
         if (!stored.roomCode) {
           return;
@@ -551,6 +626,8 @@ export default function App() {
         nickname: nextNickname,
         mode,
       });
+      clearInviteCodeFromUrl();
+      setInviteRoomCode(null);
       if (typeof nextNickname === 'string') {
         setNickname(nextNickname);
       }
@@ -624,6 +701,7 @@ export default function App() {
     <HomePage
       playerId={playerId}
       initialNickname={nickname}
+      inviteRoomCode={inviteRoomCode}
       notice={homeNotice}
       onDismissNotice={() => setHomeNotice(null)}
       onSessionReady={handleSessionReady}

@@ -12,7 +12,11 @@ import {
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
 import { Button } from '@/components/ui/Button';
 import { tallyMeetingVotes } from '@/lib/gameRules';
-import { callMeeting, type RoomSnapshot } from '@/lib/roomService';
+import {
+  callMeeting,
+  confirmHubSabotageDefuse,
+  type RoomSnapshot,
+} from '@/lib/roomService';
 import {
   playMeetingAlarm,
   playSynthesizedSiren,
@@ -25,6 +29,7 @@ import {
   MEETING_RESULT_DURATION_SECONDS,
   MIN_PLAYERS_TO_START,
   ROUND_GRACE_SECONDS,
+  SABOTAGE_REQUIRED_PHONE_DEFUSERS,
   getMaxImpostorsForPlayers,
   type Player,
   type Room,
@@ -39,6 +44,7 @@ interface HubPageProps {
   votes: Vote[];
   isRefreshing: boolean;
   syncError: string | null;
+  onRoomUpdated: (room: Room) => void;
   onSnapshotChange: (snapshot: RoomSnapshot) => void;
   onExit: () => void;
 }
@@ -57,12 +63,14 @@ export function HubPage({
   votes,
   isRefreshing,
   syncError,
+  onRoomUpdated,
   onSnapshotChange,
   onExit,
 }: HubPageProps) {
   const [sirenEnabled, setSirenEnabled] = useState(false);
   const [isTestingAudio, setIsTestingAudio] = useState(false);
   const [isCallingEmergency, setIsCallingEmergency] = useState(false);
+  const [isDefusingHub, setIsDefusingHub] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [blinkAlt, setBlinkAlt] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -91,6 +99,12 @@ export function HubPage({
   const defuserCount = room.sabotage_defusers.filter((id) =>
     aliveCrewIds.has(id),
   ).length;
+  const displayedPhoneCount = Math.min(
+    defuserCount,
+    SABOTAGE_REQUIRED_PHONE_DEFUSERS,
+  );
+  const phonesReady = defuserCount >= SABOTAGE_REQUIRED_PHONE_DEFUSERS;
+  const hubDefused = room.sabotage_hub_defused;
 
   const roundStartMs = room.round_started_at
     ? Date.parse(room.round_started_at)
@@ -158,6 +172,11 @@ export function HubPage({
     };
   }, []);
 
+  // Clear stale notices (e.g. a failed emergency call) whenever the phase or sabotage changes
+  useEffect(() => {
+    setNotice(null);
+  }, [isSabotageActive, room.status]);
+
   if (room.status === 'ENDED') {
     return (
       <EndedPage
@@ -204,6 +223,27 @@ export function HubPage({
       window.setTimeout(() => {
         setIsTestingAudio(false);
       }, 1600);
+    }
+  };
+
+  const handleHubDefuse = async () => {
+    if (!isSabotageActive || hubDefused || isDefusingHub) {
+      return;
+    }
+
+    setNotice(null);
+    setIsDefusingHub(true);
+    try {
+      const updated = await confirmHubSabotageDefuse(room.id);
+      onRoomUpdated(updated);
+    } catch (err) {
+      setNotice(
+        err instanceof Error
+          ? err.message
+          : 'Errore disinnesco sabotaggio da Hub',
+      );
+    } finally {
+      setIsDefusingHub(false);
     }
   };
 
@@ -274,9 +314,12 @@ export function HubPage({
     }));
 
   return (
-    <div className="min-h-screen w-full max-w-7xl mx-auto px-gutter-lg md:px-gutter-xl py-gutter-lg flex flex-col justify-between gap-gutter-xl">
+    <div className="min-h-screen w-full max-w-7xl mx-auto px-gutter-lg md:px-gutter-xl py-gutter-md flex flex-col justify-between gap-gutter-md">
       <header className="w-full flex flex-wrap items-center justify-between gap-gutter-lg">
-        <TaskProgressBar tasks={tasks} variant="hub" />
+        <TaskProgressBar
+          tasks={room.status === 'LOBBY' ? [] : tasks}
+          variant="hub"
+        />
 
         <div className="flex items-center gap-gutter-md shrink-0">
           <div className="bg-surface border border-outline rounded-md px-gutter-lg py-gutter-md flex flex-col items-end gap-gutter-xs">
@@ -302,27 +345,98 @@ export function HubPage({
         {isSabotageActive && (
           <div
             role="alert"
-            className={`w-full max-w-3xl border-2 border-primary rounded-md px-gutter-xl py-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md ${
+            className={`w-full max-w-3xl border-2 border-primary rounded-md px-gutter-xl py-gutter-lg flex flex-col gap-gutter-lg ${
               blinkAlt ? 'bg-primary/25' : 'bg-surface'
             }`}
           >
-            <div className="flex items-center gap-gutter-md">
-              <ShieldAlert
-                className="w-8 h-8 text-primary shrink-0"
-                aria-hidden="true"
-              />
-              <div className="flex flex-col gap-gutter-xs">
-                <span className="font-display text-display-lg-mobile uppercase text-primary">
-                  SABOTAGGIO ATTIVO
+            <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+              <div className="flex items-center gap-gutter-md">
+                <ShieldAlert
+                  className="w-8 h-8 text-primary shrink-0"
+                  aria-hidden="true"
+                />
+                <div className="flex flex-col gap-gutter-xs">
+                  <span className="font-display text-display-lg-mobile uppercase text-primary">
+                    SABOTAGGIO ATTIVO
+                  </span>
+                  <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                    SERVONO 2 TELEFONI + 1 HUB
+                  </span>
+                </div>
+              </div>
+              <span className="font-display text-display-lg text-primary tabular-nums">
+                00:{String(sabotageRemainingSec).padStart(2, '0')}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-gutter-md">
+              <div
+                className={`bg-background border rounded-md px-gutter-lg py-gutter-md flex flex-col gap-gutter-xs ${
+                  phonesReady ? 'border-success' : 'border-outline'
+                }`}
+              >
+                <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                  TELEFONI CIVILI
                 </span>
-                <span className="font-code text-label-sm uppercase text-on-surface tabular-nums">
-                  DISINNESCHI: {defuserCount} / 2
+                <span
+                  className={`font-display text-display-lg-mobile tabular-nums ${
+                    phonesReady ? 'text-success' : 'text-on-surface'
+                  }`}
+                >
+                  {displayedPhoneCount} / {SABOTAGE_REQUIRED_PHONE_DEFUSERS}
+                </span>
+              </div>
+
+              <div
+                className={`bg-background border rounded-md px-gutter-lg py-gutter-md flex flex-col gap-gutter-xs ${
+                  hubDefused ? 'border-success' : 'border-outline'
+                }`}
+              >
+                <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                  HUB TAVOLO
+                </span>
+                <span
+                  className={`font-display text-display-lg-mobile tabular-nums ${
+                    hubDefused ? 'text-success' : 'text-on-surface'
+                  }`}
+                >
+                  {hubDefused ? '1 / 1' : '0 / 1'}
                 </span>
               </div>
             </div>
-            <span className="font-display text-display-lg text-primary tabular-nums">
-              00:{String(sabotageRemainingSec).padStart(2, '0')}
-            </span>
+
+            <button
+              type="button"
+              disabled={hubDefused || isDefusingHub}
+              aria-pressed={hubDefused}
+              onClick={() => void handleHubDefuse()}
+              className={`min-h-[72px] w-full rounded border-2 px-gutter-lg py-gutter-md flex items-center justify-center gap-gutter-sm font-label text-label-lg uppercase transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:cursor-not-allowed ${
+                hubDefused
+                  ? 'bg-success border-success text-on-success'
+                  : 'bg-primary hover:bg-primary-hover active:bg-primary-hover border-primary text-on-primary disabled:opacity-60'
+              }`}
+            >
+              {hubDefused ? (
+                <>
+                  <Check className="w-6 h-6 shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    HUB CONFERMATO (1/1) • TELEFONI {displayedPhoneCount}/
+                    {SABOTAGE_REQUIRED_PHONE_DEFUSERS}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-6 h-6 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isDefusingHub
+                      ? 'CONFERMA IN CORSO'
+                      : phonesReady
+                        ? 'DISINNESCA SABOTAGGIO'
+                        : 'CONFERMA DISINNESCO HUB'}
+                  </span>
+                </>
+              )}
+            </button>
           </div>
         )}
 
@@ -450,10 +564,11 @@ export function HubPage({
           </div>
         ) : (
           <>
-            <div className="w-72 h-72 md:w-80 md:h-80 rounded-full bg-surface border-4 border-primary p-gutter-md flex items-center justify-center">
+            {room.status !== 'LOBBY' && !isSabotageActive && (
+            <div className="w-60 h-60 md:w-64 md:h-64 rounded-full bg-surface border-4 border-primary p-gutter-md flex items-center justify-center">
               <button
                 type="button"
-                disabled={isCallingEmergency}
+                disabled={isCallingEmergency || room.status !== 'PLAYING'}
                 onClick={() => void handleEmergencyClick()}
                 className={`w-full h-full rounded-full border-2 border-outline flex flex-col items-center justify-center gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-outline-focus ${
                   canCallEmergency
@@ -472,6 +587,7 @@ export function HubPage({
                 )}
               </button>
             </div>
+            )}
 
             {notice && (
               <div
@@ -529,7 +645,7 @@ export function HubPage({
                     CONFIGURAZIONE STANZA
                   </span>
 
-                  <div className="grid grid-cols-2 gap-gutter-sm">
+                  <div className="grid grid-cols-3 gap-gutter-sm">
                     <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
                       <span className="font-code text-label-sm uppercase text-on-surface-variant">
                         IMPOSTORI
@@ -550,6 +666,15 @@ export function HubPage({
                       </span>
                       <span className="font-code text-headline-md text-on-surface tabular-nums">
                         {room.settings.cooldown}s
+                      </span>
+                    </div>
+
+                    <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        TASK
+                      </span>
+                      <span className="font-code text-headline-md text-on-surface tabular-nums">
+                        {room.settings.tasksPerPlayer}
                       </span>
                     </div>
                   </div>

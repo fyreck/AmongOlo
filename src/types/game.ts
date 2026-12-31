@@ -27,6 +27,7 @@ export interface Task {
 
 export const REVEAL_DURATION_SECONDS = 8;
 export const SABOTAGE_DURATION_SECONDS = 45;
+export const SABOTAGE_REQUIRED_PHONE_DEFUSERS = 2;
 export const ROUND_GRACE_SECONDS = 30;
 export const MEETING_RESULT_DURATION_SECONDS = 6;
 
@@ -69,6 +70,7 @@ export interface Room {
   meeting_ends_at: string | null;
   sabotage_ends_at: string | null;
   sabotage_defusers: string[];
+  sabotage_hub_defused: boolean;
   winner: 'CREW' | 'IMPOSTORS' | null;
   win_reason: string | null;
   round_started_at: string | null;
