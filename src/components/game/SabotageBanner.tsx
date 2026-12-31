@@ -18,6 +18,13 @@ interface SabotageBannerProps {
   onError?: (message: string) => void;
 }
 
+function formatTimer(totalSeconds: number): string {
+  const safe = Math.max(0, totalSeconds);
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
 export function SabotageBanner({
   room,
   players,
@@ -81,7 +88,7 @@ export function SabotageBanner({
           </span>
         </div>
         <span className="font-display text-headline-md text-primary tabular-nums shrink-0">
-          00:{String(remainingSeconds).padStart(2, '0')}
+          {formatTimer(remainingSeconds)}
         </span>
       </div>
 

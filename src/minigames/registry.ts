@@ -8,11 +8,11 @@ import { PostItMinigame } from '@/minigames/PostItMinigame';
 import { SequenceMinigame } from '@/minigames/SequenceMinigame';
 import { ShakeMinigame } from '@/minigames/ShakeMinigame';
 import { SimonMinigame } from '@/minigames/SimonMinigame';
-import { StatueMinigame } from '@/minigames/StatueMinigame';
 import { SwipeCardMinigame } from '@/minigames/SwipeCardMinigame';
 import { TimingMinigame } from '@/minigames/TimingMinigame';
 import { WiresMinigame } from '@/minigames/WiresMinigame';
 import type { MinigameCategory, MinigameProps } from '@/minigames/types';
+import type { RoomSettings } from '@/types';
 
 export type { MinigameCategory, MinigameProps };
 
@@ -98,17 +98,10 @@ export const MINIGAMES: readonly MinigameDefinition[] = [
     component: PostItMinigame,
   },
   {
-    id: 'STATUE',
-    title: 'Scansione statua',
-    category: 'IRL',
-    shortDescription: 'Mantieni la posa assegnata immobile per 9 secondi.',
-    component: StatueMinigame,
-  },
-  {
     id: 'ALIBI',
     title: 'Alibi incrociato',
     category: 'IRL',
-    shortDescription: 'Inserisci il codice alibi di un altro giocatore vivo nella stanza.',
+    shortDescription: 'Inserisci il codice alibi del civile vivo assegnato (cambia se muore).',
     component: AlibiMinigame,
   },
   {
@@ -122,4 +115,32 @@ export const MINIGAMES: readonly MinigameDefinition[] = [
 
 export function getMinigameById(id: string): MinigameDefinition | undefined {
   return MINIGAMES.find((entry) => entry.id === id);
+}
+
+export function isMinigameEnabled(
+  def: MinigameDefinition,
+  settings: Pick<RoomSettings, 'postItEnabled' | 'disabledMinigames'>,
+): boolean {
+  if (def.requiresPostItCode) {
+    return settings.postItEnabled && !settings.disabledMinigames.includes(def.id);
+  }
+  return !settings.disabledMinigames.includes(def.id);
+}
+
+export function getEligibleMinigames(
+  settings: Pick<RoomSettings, 'postItEnabled' | 'disabledMinigames' | 'rooms' | 'roomCodes'>,
+): MinigameDefinition[] {
+  const postItRooms = settings.rooms.filter((loc) =>
+    /^\d{4}$/.test(settings.roomCodes[loc] ?? ''),
+  );
+  const canUsePostIt = settings.postItEnabled && postItRooms.length > 0;
+  return MINIGAMES.filter((entry) => {
+    if (settings.disabledMinigames.includes(entry.id)) {
+      return false;
+    }
+    if (entry.requiresPostItCode) {
+      return canUsePostIt;
+    }
+    return true;
+  });
 }

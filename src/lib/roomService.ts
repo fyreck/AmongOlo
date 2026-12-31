@@ -1,6 +1,6 @@
 import { evaluateVictory, tallyMeetingVotes } from '@/lib/gameRules';
 import { ensureAnonymousSession, requireSupabase } from '@/lib/supabase';
-import { MINIGAMES } from '@/minigames/registry';
+import { getEligibleMinigames } from '@/minigames/registry';
 import {
   DEFAULT_ROOM_SETTINGS,
   MEETING_RESULT_DURATION_SECONDS,
@@ -117,6 +117,7 @@ export function normalizeRoom(row: Room): Room {
       ? row.sabotage_defusers
       : [],
     sabotage_hub_defused: Boolean(row.sabotage_hub_defused),
+    last_sabotage_ended_at: row.last_sabotage_ended_at ?? null,
   };
 }
 
@@ -482,10 +483,11 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
   const postItRooms = availableRooms.filter((loc) =>
     /^\d{4}$/.test(safeSettings.roomCodes[loc] ?? ''),
   );
-  const eligibleMinigames =
-    safeSettings.postItEnabled && postItRooms.length > 0
-      ? MINIGAMES
-      : MINIGAMES.filter((entry) => !entry.requiresPostItCode);
+  const eligibleMinigames = getEligibleMinigames(safeSettings);
+
+  if (eligibleMinigames.length === 0) {
+    throw new Error('Attiva almeno una task nelle impostazioni della stanza');
+  }
 
   const tasksToInsert: Array<Omit<Task, 'id'>> = [];
 
@@ -566,6 +568,7 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
       sabotage_ends_at: null,
       sabotage_defusers: [],
       sabotage_hub_defused: false,
+      last_sabotage_ended_at: null,
     })
     .eq('id', freshRoom.id)
     .select('*')
@@ -598,6 +601,7 @@ export async function beginPlayingRound(roomId: string): Promise<Room> {
     .update({
       status: 'PLAYING',
       round_started_at: new Date().toISOString(),
+      last_sabotage_ended_at: null,
     })
     .eq('id', roomId)
     .select('*')
@@ -658,6 +662,7 @@ export async function resetRoomToLobby(roomId: string): Promise<RoomSnapshot> {
       sabotage_ends_at: null,
       sabotage_defusers: [],
       sabotage_hub_defused: false,
+      last_sabotage_ended_at: null,
     })
     .eq('id', roomId)
     .select('*')
@@ -982,6 +987,7 @@ export async function finishMeetingResult(roomId: string): Promise<Room | null> 
         sabotage_ends_at: null,
         sabotage_defusers: [],
         sabotage_hub_defused: false,
+        last_sabotage_ended_at: null,
       }
     : {
         status: 'PLAYING' as const,
@@ -991,6 +997,7 @@ export async function finishMeetingResult(roomId: string): Promise<Room | null> 
         sabotage_ends_at: null,
         sabotage_defusers: [],
         sabotage_hub_defused: false,
+        last_sabotage_ended_at: null,
       };
 
   const { data: updatedData, error: updateError } = await client

@@ -1,10 +1,11 @@
-import type { PlayerStatus } from '@/types';
+import type { PlayerRole, PlayerStatus } from '@/types';
 
 export type MinigameCategory = 'CLASSIC' | 'PHONE' | 'IRL';
 
 export interface AlibiParticipant {
   id: string;
   name: string;
+  role: PlayerRole;
   status: PlayerStatus;
   code: string;
 }

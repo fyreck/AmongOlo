@@ -7,13 +7,14 @@ CREATE TABLE IF NOT EXISTS public.rooms (
   code text UNIQUE NOT NULL,
   status text NOT NULL DEFAULT 'LOBBY', -- LOBBY | REVEAL | PLAYING | MEETING | VOTING | ENDED
   host_id text NOT NULL,
-  settings jsonb NOT NULL DEFAULT '{"impostors": 1, "cooldown": 45, "rooms": ["Cucina", "Garage", "Bagno", "Salotto", "Cantina"], "tasksPerPlayer": 4, "meetingTime": 120}'::jsonb,
+  settings jsonb NOT NULL DEFAULT '{"impostors": 1, "cooldown": 45, "sabotageCooldown": 30, "sabotageDuration": 45, "disabledMinigames": [], "rooms": ["Cucina", "Garage", "Bagno", "Salotto", "Cantina"], "tasksPerPlayer": 4, "meetingTime": 120}'::jsonb,
   meeting_count int NOT NULL DEFAULT 0,
   meeting_reason text,
   meeting_ends_at timestamptz,
   sabotage_ends_at timestamptz,
   sabotage_defusers text[] NOT NULL DEFAULT '{}',
   sabotage_hub_defused boolean NOT NULL DEFAULT false,
+  last_sabotage_ended_at timestamptz,
   winner text, -- CREW | IMPOSTORS
   win_reason text,
   round_started_at timestamptz,
@@ -357,7 +358,7 @@ BEGIN
 
   v_settings := coalesce(
     p_settings,
-    '{"impostors": 1, "cooldown": 45, "rooms": ["Cucina", "Garage", "Bagno", "Salotto", "Cantina"], "tasksPerPlayer": 4, "meetingTime": 120}'::jsonb
+    '{"impostors": 1, "cooldown": 45, "sabotageCooldown": 30, "sabotageDuration": 45, "disabledMinigames": [], "rooms": ["Cucina", "Garage", "Bagno", "Salotto", "Cantina"], "tasksPerPlayer": 4, "meetingTime": 120}'::jsonb
   );
 
   FOR v_attempt IN 1..10 LOOP
@@ -655,7 +656,8 @@ BEGIN
     win_reason = v_reason,
     sabotage_ends_at = NULL,
     sabotage_defusers = '{}',
-    sabotage_hub_defused = false
+    sabotage_hub_defused = false,
+    last_sabotage_ended_at = NULL
   WHERE id = p_room_id
     AND status IN ('PLAYING', 'VOTING')
   RETURNING * INTO v_room;
@@ -804,6 +806,9 @@ DECLARE
   v_uid uuid;
   v_is_alive_impostor boolean;
   v_room public.rooms;
+  v_sabotage_cooldown int;
+  v_sabotage_duration int;
+  v_anchor timestamptz;
 BEGIN
   v_uid := auth.uid();
   IF v_uid IS NULL THEN
@@ -823,9 +828,44 @@ BEGIN
     RAISE EXCEPTION 'Solo gli impostori in vita possono avviare un sabotaggio';
   END IF;
 
+  SELECT * INTO v_room
+  FROM public.rooms
+  WHERE id = p_room_id
+  FOR UPDATE;
+
+  IF NOT FOUND OR v_room.status <> 'PLAYING' OR v_room.sabotage_ends_at IS NOT NULL THEN
+    RAISE EXCEPTION 'Sabotaggio già attivo o round terminato';
+  END IF;
+
+  v_sabotage_cooldown := greatest(
+    15,
+    least(
+      120,
+      coalesce(nullif(pg_catalog.btrim(coalesce(v_room.settings->>'sabotageCooldown', '')), '')::int, 30)
+    )
+  );
+  v_sabotage_duration := greatest(
+    20,
+    least(
+      120,
+      coalesce(nullif(pg_catalog.btrim(coalesce(v_room.settings->>'sabotageDuration', '')), '')::int, 45)
+    )
+  );
+
+  IF v_room.round_started_at IS NOT NULL AND v_room.last_sabotage_ended_at IS NOT NULL THEN
+    v_anchor := greatest(v_room.round_started_at, v_room.last_sabotage_ended_at);
+  ELSE
+    v_anchor := coalesce(v_room.last_sabotage_ended_at, v_room.round_started_at);
+  END IF;
+
+  IF v_anchor IS NOT NULL
+     AND pg_catalog.now() + interval '1 second' < v_anchor + pg_catalog.make_interval(secs => v_sabotage_cooldown) THEN
+    RAISE EXCEPTION 'Cooldown sabotaggio attivo';
+  END IF;
+
   UPDATE public.rooms
   SET
-    sabotage_ends_at = pg_catalog.now() + interval '45 seconds',
+    sabotage_ends_at = pg_catalog.now() + pg_catalog.make_interval(secs => v_sabotage_duration),
     sabotage_defusers = '{}',
     sabotage_hub_defused = false
   WHERE id = p_room_id
@@ -907,7 +947,8 @@ BEGIN
     SET
       sabotage_ends_at = NULL,
       sabotage_defusers = '{}',
-      sabotage_hub_defused = false
+      sabotage_hub_defused = false,
+      last_sabotage_ended_at = pg_catalog.now()
     WHERE id = p_room_id
     RETURNING * INTO v_room;
   ELSE
@@ -977,7 +1018,8 @@ BEGIN
     SET
       sabotage_ends_at = NULL,
       sabotage_defusers = '{}',
-      sabotage_hub_defused = false
+      sabotage_hub_defused = false,
+      last_sabotage_ended_at = pg_catalog.now()
     WHERE id = p_room_id
     RETURNING * INTO v_room;
   ELSE
@@ -1019,7 +1061,8 @@ BEGIN
     win_reason = 'Sabotaggio riuscito',
     sabotage_ends_at = NULL,
     sabotage_defusers = '{}',
-    sabotage_hub_defused = false
+    sabotage_hub_defused = false,
+    last_sabotage_ended_at = NULL
   WHERE id = p_room_id
     AND status = 'PLAYING'
     AND sabotage_ends_at IS NOT NULL
@@ -1088,12 +1131,7 @@ BEGIN
       RAISE EXCEPTION 'Solo i giocatori in vita possono chiamare una riunione';
     END IF;
     IF p_is_emergency THEN
-      IF v_player.emergency_used THEN
-        RAISE EXCEPTION 'Riunione d''emergenza già usata';
-      END IF;
-      IF v_room.sabotage_ends_at IS NOT NULL THEN
-        RAISE EXCEPTION 'Impossibile chiamare emergenza durante un sabotaggio';
-      END IF;
+      RAISE EXCEPTION 'La riunione d''emergenza può essere chiamata solo dall''Hub Tavolo';
     END IF;
   ELSE
     IF p_is_emergency AND v_room.sabotage_ends_at IS NOT NULL THEN
@@ -1119,7 +1157,8 @@ BEGIN
     meeting_ends_at = pg_catalog.now() + pg_catalog.make_interval(secs => v_meeting_seconds),
     sabotage_ends_at = NULL,
     sabotage_defusers = '{}',
-    sabotage_hub_defused = false
+    sabotage_hub_defused = false,
+    last_sabotage_ended_at = NULL
   WHERE id = p_room_id
     AND status = 'PLAYING'
   RETURNING * INTO v_room;
@@ -1131,12 +1170,6 @@ BEGIN
   UPDATE public.players
   SET status = 'GHOST'
   WHERE room_id = p_room_id AND status = 'BODY';
-
-  IF p_is_emergency AND v_is_player THEN
-    UPDATE public.players
-    SET emergency_used = true
-    WHERE id = v_uid::text AND room_id = p_room_id;
-  END IF;
 
   RETURN NEXT v_room;
 END;

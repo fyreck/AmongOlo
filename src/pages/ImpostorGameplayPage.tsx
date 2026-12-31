@@ -6,6 +6,7 @@ import { HostResetButton } from '@/components/game/HostResetButton';
 import { SabotageBanner } from '@/components/game/SabotageBanner';
 import { TaskProgressBar } from '@/components/game/TaskProgressBar';
 import { TaskMinigameModal } from '@/components/minigames/TaskMinigameModal';
+import { pickAlibiTarget } from '@/lib/alibiCodes';
 import { haptics } from '@/lib/haptics';
 import {
   callMeeting,
@@ -13,13 +14,7 @@ import {
   startSabotage,
   type RoomSnapshot,
 } from '@/lib/roomService';
-import {
-  ROUND_GRACE_SECONDS,
-  SABOTAGE_DURATION_SECONDS,
-  type Player,
-  type Room,
-  type Task,
-} from '@/types';
+import type { Player, Room, Task } from '@/types';
 
 interface ImpostorGameplayPageProps {
   room: Room;
@@ -113,25 +108,20 @@ export function ImpostorGameplayPage({
     ? Math.max(0, Math.ceil((sabotageEndsMs - nowMs) / 1000))
     : 0;
 
-  const roundStartMs = room.round_started_at
-    ? Date.parse(room.round_started_at)
-    : Number.NaN;
-  const roundElapsedSec = Number.isNaN(roundStartMs)
-    ? ROUND_GRACE_SECONDS
-    : Math.max(0, (nowMs - roundStartMs) / 1000);
-  const graceWaitSec = Math.max(
-    0,
-    Math.ceil(ROUND_GRACE_SECONDS - roundElapsedSec),
+  const sabotageCooldownTotal = room.settings.sabotageCooldown;
+  const sabotageDurationTotal = room.settings.sabotageDuration;
+  const sabotageCooldownRemainingSec = computeRemainingSeconds(
+    sabotageCooldownTotal,
+    room.round_started_at,
+    room.last_sabotage_ended_at,
+    nowMs,
   );
 
   const canSabotage =
-    !isGhost && !isSabotageActive && graceWaitSec === 0 && !isStartingSabotage;
-  const canCallEmergency =
     !isGhost &&
-    !currentPlayer?.emergency_used &&
     !isSabotageActive &&
-    graceWaitSec === 0 &&
-    !isCallingMeeting;
+    sabotageCooldownRemainingSec === 0 &&
+    !isStartingSabotage;
 
   const progressRatio =
     cooldownTotal > 0 ? remainingSeconds / cooldownTotal : 0;
@@ -219,52 +209,21 @@ export function ImpostorGameplayPage({
     }
   };
 
-  const handleEmergency = async () => {
-    if (!canCallEmergency) {
-      return;
-    }
-    setError(null);
-    setIsCallingMeeting(true);
-    try {
-      const snapshot = await callMeeting({
-        roomId: room.id,
-        reason: "Riunione d'emergenza",
-        isEmergency: true,
-        callerPlayerId: playerId,
-      });
-      if (snapshot) {
-        onSnapshotChange(snapshot);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Errore avvio emergenza',
-      );
-    } finally {
-      setIsCallingMeeting(false);
-    }
-  };
-
   const badgeText = isGhost
     ? 'IMPOSTORE • FANTASMA'
     : partners.length > 0
       ? `IMPOSTORE • SOCIO: ${partners.map((p) => p.name.toUpperCase()).join(', ')}`
       : 'IMPOSTORE • SOLITARIO';
 
-  const sabotageButtonText = isSabotageActive
-    ? `SABOTAGGIO ATTIVO (${sabotageRemainingSec}s)`
-    : graceWaitSec > 0
-      ? `SABOTAGGIO TRA ${graceWaitSec}s`
-      : isStartingSabotage
-        ? 'AVVIO SABOTAGGIO'
-        : `AVVIA SABOTAGGIO (${SABOTAGE_DURATION_SECONDS}s)`;
-
-  const emergencyLabel = currentPlayer?.emergency_used
-    ? 'EMERGENZA USATA'
+  const sabotageButtonText = isGhost
+    ? 'SABOTAGGIO NON DISPONIBILE'
     : isSabotageActive
-      ? 'EMERGENZA BLOCCATA'
-      : graceWaitSec > 0
-        ? `EMERGENZA (${graceWaitSec}s)`
-        : 'EMERGENZA';
+      ? `SABOTAGGIO ATTIVO (${formatTimer(sabotageRemainingSec)})`
+      : sabotageCooldownRemainingSec > 0
+        ? `COOLDOWN SABOTAGGIO (${formatTimer(sabotageCooldownRemainingSec)})`
+        : isStartingSabotage
+          ? 'AVVIO SABOTAGGIO'
+          : `AVVIA SABOTAGGIO (${sabotageDurationTotal}s)`;
 
   return (
     <div className="min-h-screen w-full max-w-md mx-auto flex flex-col">
@@ -299,7 +258,7 @@ export function ImpostorGameplayPage({
       </header>
 
       <main className="flex-1 px-page-margin py-gutter-lg pb-gutter-xl flex flex-col gap-gutter-lg">
-        {isSabotageActive && (
+        {isSabotageActive && !isGhost && (
           <SabotageBanner
             room={room}
             players={players}
@@ -410,71 +369,75 @@ export function ImpostorGameplayPage({
             TASK ESCA
           </h2>
           <div className="flex flex-col gap-gutter-sm">
-            {fakeTasks.map((task) => (
-              <button
-                key={task.id}
-                type="button"
-                disabled={task.completed}
-                onClick={() => {
-                  setError(null);
-                  setSelectedTask(task);
-                }}
-                className={`min-h-[56px] w-full text-left bg-surface border border-outline rounded p-gutter-md flex items-center justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
-                  task.completed
-                    ? 'cursor-default'
-                    : 'hover:bg-surface-container active:bg-surface-container'
-                }`}
-              >
-                <div className="flex flex-col gap-gutter-xs min-w-0">
-                  <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                    {task.location}
-                  </span>
-                  <span
-                    className={`font-body text-body-md text-on-surface-variant ${
-                      task.completed ? 'line-through' : ''
-                    }`}
-                  >
-                    {task.title}
-                  </span>
-                </div>
+            {fakeTasks.map((task) => {
+              const alibiTarget =
+                task.minigame === 'ALIBI' && !task.completed && !isGhost
+                  ? pickAlibiTarget(task.id, playerId, players)
+                  : null;
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  disabled={task.completed}
+                  onClick={() => {
+                    setError(null);
+                    setSelectedTask(task);
+                  }}
+                  className={`min-h-[56px] w-full text-left bg-surface border border-outline rounded p-gutter-md flex items-center justify-between gap-gutter-sm transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
+                    task.completed
+                      ? 'cursor-default'
+                      : 'hover:bg-surface-container active:bg-surface-container'
+                  }`}
+                >
+                  <div className="flex flex-col gap-gutter-xs min-w-0">
+                    <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                      {task.location}
+                    </span>
+                    <span
+                      className={`font-body text-body-md text-on-surface-variant ${
+                        task.completed ? 'line-through' : ''
+                      }`}
+                    >
+                      {task.title}
+                    </span>
+                    {alibiTarget && (
+                      <span className="font-code text-label-sm uppercase text-on-background truncate">
+                        CHIEDI A: {alibiTarget.name}
+                      </span>
+                    )}
+                  </div>
 
-                {task.completed ? (
-                  <div
-                    className="w-8 h-8 rounded bg-success text-on-success flex items-center justify-center shrink-0"
-                    aria-label="Completata"
-                  >
-                    <Check className="w-4 h-4" aria-hidden="true" />
-                  </div>
-                ) : (
-                  <div
-                    className="w-8 h-8 rounded bg-surface-container border border-outline text-on-surface-variant flex items-center justify-center shrink-0"
-                    aria-label="Apri mini-gioco"
-                  >
-                    <Circle className="w-4 h-4" aria-hidden="true" />
-                  </div>
-                )}
-              </button>
-            ))}
+                  {task.completed ? (
+                    <div
+                      className="w-8 h-8 rounded bg-success text-on-success flex items-center justify-center shrink-0"
+                      aria-label="Completata"
+                    >
+                      <Check className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                  ) : (
+                    <div
+                      className="w-8 h-8 rounded bg-surface-container border border-outline text-on-surface-variant flex items-center justify-center shrink-0"
+                      aria-label="Apri mini-gioco"
+                    >
+                      <Circle className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </section>
       </main>
 
       {!isGhost && (
         <footer className="sticky bottom-0 z-20 w-full bg-background border-t border-outline">
-          <div className="max-w-md mx-auto px-page-margin py-gutter-md grid grid-cols-2 gap-gutter-sm">
+          <div className="max-w-md mx-auto px-page-margin py-gutter-md">
             <ConfirmActionButton
               label={isCallingMeeting ? 'INVIO' : 'SEGNALA CORPO'}
               confirmLabel="CONFERMA CORPO"
               disabled={isCallingMeeting}
               className="bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface border-primary"
               onConfirm={handleReportBody}
-            />
-            <ConfirmActionButton
-              label={emergencyLabel}
-              confirmLabel="CONFERMA"
-              disabled={!canCallEmergency}
-              className="bg-surface hover:bg-surface-container active:bg-surface-container text-on-surface border-outline"
-              onConfirm={handleEmergency}
             />
           </div>
         </footer>

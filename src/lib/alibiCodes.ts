@@ -1,8 +1,9 @@
-import type { Player, PlayerStatus } from '@/types';
+import type { Player, PlayerRole, PlayerStatus } from '@/types';
 
 export interface AlibiEntry {
   playerId: string;
   name: string;
+  role: PlayerRole;
   status: PlayerStatus;
   code: string;
 }
@@ -42,10 +43,40 @@ export function computeRoomAlibiCodes(
     return {
       playerId: player.id,
       name: player.name,
+      role: player.role,
       status: player.status,
       code,
     };
   });
+}
+
+export function pickAlibiTarget<
+  T extends { id: string; role: PlayerRole; status: PlayerStatus },
+>(
+  taskId: string,
+  selfPlayerId: string,
+  candidates: readonly T[],
+): T | null {
+  const eligible = candidates.filter(
+    (c) => c.id !== selfPlayerId && c.role === 'CREW' && c.status === 'ALIVE',
+  );
+  if (eligible.length === 0) {
+    return null;
+  }
+  let best = eligible[0];
+  let bestHash = fnv1a32(`${taskId}:${best.id}`);
+  for (let i = 1; i < eligible.length; i += 1) {
+    const candidate = eligible[i];
+    const candidateHash = fnv1a32(`${taskId}:${candidate.id}`);
+    if (
+      candidateHash < bestHash ||
+      (candidateHash === bestHash && candidate.id.localeCompare(best.id) < 0)
+    ) {
+      best = candidate;
+      bestHash = candidateHash;
+    }
+  }
+  return best;
 }
 
 export function getOwnAlibiCode(

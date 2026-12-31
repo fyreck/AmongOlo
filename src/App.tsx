@@ -108,6 +108,7 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
   useWakeLock(keepScreenAwake);
 
   const currentPlayer = players.find((p) => p.id === playerId) ?? null;
+  const isPlayerAlive = currentPlayer?.status === 'ALIVE';
   const isHost =
     session.mode === 'PLAYER' &&
     room !== null &&
@@ -206,13 +207,18 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
     const wasActive = prevSabotageActiveRef.current;
     prevSabotageActiveRef.current = isSabotageActive;
 
-    if (wasActive && !isSabotageActive && room.status === 'PLAYING') {
+    if (wasActive && !isSabotageActive && room.status === 'PLAYING' && isPlayerAlive) {
       haptics.sabotageDefused();
     }
-  }, [isSabotageActive, room, session.mode]);
+  }, [isPlayerAlive, isSabotageActive, room, session.mode]);
 
   useEffect(() => {
-    if (session.mode !== 'PLAYER' || !isSabotageActive || !room?.sabotage_ends_at) {
+    if (
+      session.mode !== 'PLAYER' ||
+      !isPlayerAlive ||
+      !isSabotageActive ||
+      !room?.sabotage_ends_at
+    ) {
       return;
     }
 
@@ -236,7 +242,7 @@ function ActiveRoomView({ playerId, session, onExit }: ActiveRoomViewProps) {
         window.clearTimeout(warnTimerId);
       }
     };
-  }, [isSabotageActive, room?.sabotage_ends_at, session.mode]);
+  }, [isPlayerAlive, isSabotageActive, room?.sabotage_ends_at, session.mode]);
 
   // End match automatically if sabotage timer expires
   useEffect(() => {

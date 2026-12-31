@@ -141,6 +141,7 @@ export function TaskMinigameModal({
       alibiParticipants: alibiEntries.map((entry) => ({
         id: entry.playerId,
         name: entry.name,
+        role: entry.role,
         status: entry.status,
         code: entry.code,
       })),

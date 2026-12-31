@@ -24,6 +24,7 @@ import {
   stopSirenLoop,
   unlockSirenAudio,
 } from '@/lib/sirenAudio';
+import { MINIGAMES, isMinigameEnabled } from '@/minigames/registry';
 import { EndedPage } from '@/pages/EndedPage';
 import {
   MEETING_RESULT_DURATION_SECONDS,
@@ -79,6 +80,9 @@ export function HubPage({
 
   const alivePlayers = players.filter((p) => p.status === 'ALIVE');
   const aliveCount = alivePlayers.length;
+  const activeMinigameCount = MINIGAMES.filter((m) =>
+    isMinigameEnabled(m, room.settings),
+  ).length;
 
   const sabotageEndsMs = room.sabotage_ends_at
     ? Date.parse(room.sabotage_ends_at)
@@ -365,7 +369,7 @@ export function HubPage({
                 </div>
               </div>
               <span className="font-display text-display-lg text-primary tabular-nums">
-                00:{String(sabotageRemainingSec).padStart(2, '0')}
+                {formatTimer(sabotageRemainingSec)}
               </span>
             </div>
 
@@ -645,7 +649,7 @@ export function HubPage({
                     CONFIGURAZIONE STANZA
                   </span>
 
-                  <div className="grid grid-cols-3 gap-gutter-sm">
+                  <div className="grid grid-cols-2 gap-gutter-sm">
                     <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
                       <span className="font-code text-label-sm uppercase text-on-surface-variant">
                         IMPOSTORI
@@ -662,7 +666,16 @@ export function HubPage({
 
                     <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
                       <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                        COOLDOWN
+                        TASK
+                      </span>
+                      <span className="font-code text-headline-md text-on-surface tabular-nums">
+                        {room.settings.tasksPerPlayer}
+                      </span>
+                    </div>
+
+                    <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        COOLDOWN KILL
                       </span>
                       <span className="font-code text-headline-md text-on-surface tabular-nums">
                         {room.settings.cooldown}s
@@ -671,10 +684,28 @@ export function HubPage({
 
                     <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
                       <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                        TASK
+                        CD SABOTAGGIO
                       </span>
                       <span className="font-code text-headline-md text-on-surface tabular-nums">
-                        {room.settings.tasksPerPlayer}
+                        {room.settings.sabotageCooldown}s
+                      </span>
+                    </div>
+
+                    <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        DURATA SABOTAGGIO
+                      </span>
+                      <span className="font-code text-headline-md text-on-surface tabular-nums">
+                        {room.settings.sabotageDuration}s
+                      </span>
+                    </div>
+
+                    <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        TASK ATTIVE
+                      </span>
+                      <span className="font-code text-headline-md text-on-surface tabular-nums">
+                        {activeMinigameCount}/{MINIGAMES.length}
                       </span>
                     </div>
                   </div>
@@ -766,7 +797,7 @@ export function HubPage({
             )}
             <span className="font-code text-label-lg uppercase text-on-surface tabular-nums">
               {isSabotageActive
-                ? `SABOTAGGIO: 00:${String(sabotageRemainingSec).padStart(2, '0')}`
+                ? `SABOTAGGIO: ${formatTimer(sabotageRemainingSec)}`
                 : 'NESSUN SABOTAGGIO'}
             </span>
           </div>

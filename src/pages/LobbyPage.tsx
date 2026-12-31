@@ -23,19 +23,40 @@ import {
   type RoomSnapshot,
 } from '@/lib/roomService';
 import {
+  MINIGAMES,
+  isMinigameEnabled,
+  type MinigameCategory,
+  type MinigameDefinition,
+} from '@/minigames/registry';
+import {
   COOLDOWN_STEP,
   MAX_COOLDOWN,
+  MAX_SABOTAGE_COOLDOWN,
+  MAX_SABOTAGE_DURATION,
   MAX_TASKS_PER_PLAYER,
   MIN_COOLDOWN,
   MIN_IMPOSTORS,
   MIN_PLAYERS_TO_START,
+  MIN_SABOTAGE_COOLDOWN,
+  MIN_SABOTAGE_DURATION,
   MIN_TASKS_PER_PLAYER,
+  SABOTAGE_COOLDOWN_STEP,
+  SABOTAGE_DURATION_STEP,
   ensureRoomCodes,
   getMaxImpostorsForPlayers,
   type Player,
   type Room,
   type RoomSettings,
 } from '@/types';
+
+const TASK_CATEGORY_SECTIONS: ReadonlyArray<{
+  key: MinigameCategory;
+  label: string;
+}> = [
+  { key: 'CLASSIC', label: 'CLASSICI' },
+  { key: 'PHONE', label: 'TELEFONO & SENSORI' },
+  { key: 'IRL', label: 'VITA REALE' },
+];
 
 interface LobbyPageProps {
   room: Room;
@@ -87,6 +108,12 @@ export function LobbyPage({
   const canStart = players.length >= MIN_PLAYERS_TO_START;
   const maxAllowedImpostors = getMaxImpostorsForPlayers(players.length);
   const settings = optimisticSettings ?? room.settings;
+  const activeMinigameCount = MINIGAMES.filter((m) =>
+    isMinigameEnabled(m, settings),
+  ).length;
+  const enabledMinigames = MINIGAMES.filter((m) =>
+    isMinigameEnabled(m, settings),
+  );
   const displayedError = actionError ?? syncError;
 
   useEffect(() => {
@@ -288,6 +315,36 @@ export function LobbyPage({
     });
   };
 
+  const handleChangeSabotageCooldown = async (delta: number) => {
+    const current = latestSettingsRef.current;
+    const nextValue = Math.min(
+      MAX_SABOTAGE_COOLDOWN,
+      Math.max(MIN_SABOTAGE_COOLDOWN, current.sabotageCooldown + delta),
+    );
+    if (nextValue === current.sabotageCooldown) {
+      return;
+    }
+    await applySettingsUpdate({
+      ...current,
+      sabotageCooldown: nextValue,
+    });
+  };
+
+  const handleChangeSabotageDuration = async (delta: number) => {
+    const current = latestSettingsRef.current;
+    const nextValue = Math.min(
+      MAX_SABOTAGE_DURATION,
+      Math.max(MIN_SABOTAGE_DURATION, current.sabotageDuration + delta),
+    );
+    if (nextValue === current.sabotageDuration) {
+      return;
+    }
+    await applySettingsUpdate({
+      ...current,
+      sabotageDuration: nextValue,
+    });
+  };
+
   const handleChangeTasksPerPlayer = async (delta: number) => {
     const current = latestSettingsRef.current;
     const nextValue = Math.min(
@@ -303,24 +360,57 @@ export function LobbyPage({
     });
   };
 
-  const handleTogglePostIt = async () => {
+  const handleToggleMinigame = async (def: MinigameDefinition) => {
     const current = latestSettingsRef.current;
-    const enabling = !current.postItEnabled;
-    if (enabling) {
-      setShowPostItCodes(true);
-      setCodeDrafts({});
+    const enabledNow = isMinigameEnabled(def, current);
+    const currentActiveCount = MINIGAMES.filter((m) =>
+      isMinigameEnabled(m, current),
+    ).length;
+
+    if (enabledNow && currentActiveCount <= 1) {
+      haptics.error();
+      setActionError('Serve almeno una task attiva');
+      return;
+    }
+
+    haptics.tap();
+    if (def.requiresPostItCode) {
+      if (!enabledNow) {
+        setShowPostItCodes(true);
+        setCodeDrafts({});
+        await applySettingsUpdate({
+          ...current,
+          postItEnabled: true,
+          disabledMinigames: current.disabledMinigames.filter(
+            (id) => id !== def.id,
+          ),
+          roomCodes: ensureRoomCodes(current.rooms, current.roomCodes),
+        });
+        return;
+      }
+      setShowPostItCodes(false);
       await applySettingsUpdate({
         ...current,
-        postItEnabled: true,
-        roomCodes: ensureRoomCodes(current.rooms, current.roomCodes),
+        postItEnabled: false,
       });
       return;
     }
-    setShowPostItCodes(false);
+
+    const nextDisabled = enabledNow
+      ? [...current.disabledMinigames, def.id]
+      : current.disabledMinigames.filter((id) => id !== def.id);
     await applySettingsUpdate({
       ...current,
-      postItEnabled: false,
+      disabledMinigames: nextDisabled,
     });
+  };
+
+  const handleTogglePostIt = async () => {
+    const postItDef = MINIGAMES.find((m) => m.requiresPostItCode);
+    if (!postItDef) {
+      return;
+    }
+    await handleToggleMinigame(postItDef);
   };
 
   const handleRegeneratePostItCodes = async () => {
@@ -683,41 +773,6 @@ export function LobbyPage({
 
           <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm">
             <span className="font-code text-label-sm uppercase text-on-surface-variant">
-              COOLDOWN
-            </span>
-            {isHost ? (
-              <div className="flex items-center justify-between gap-gutter-xs">
-                <button
-                  type="button"
-                  disabled={settings.cooldown <= MIN_COOLDOWN}
-                  aria-label="Riduci cooldown"
-                  onClick={() => void handleChangeCooldown(-COOLDOWN_STEP)}
-                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  <Minus className="w-5 h-5" aria-hidden="true" />
-                </button>
-                <span className="font-code text-headline-md text-on-surface tabular-nums">
-                  {settings.cooldown}s
-                </span>
-                <button
-                  type="button"
-                  disabled={settings.cooldown >= MAX_COOLDOWN}
-                  aria-label="Aumenta cooldown"
-                  onClick={() => void handleChangeCooldown(COOLDOWN_STEP)}
-                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  <Plus className="w-5 h-5" aria-hidden="true" />
-                </button>
-              </div>
-            ) : (
-              <span className="font-code text-headline-md text-on-surface tabular-nums min-h-[44px] flex items-center">
-                {settings.cooldown}s
-              </span>
-            )}
-          </div>
-
-          <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm col-span-2">
-            <span className="font-code text-label-sm uppercase text-on-surface-variant">
               TASK
             </span>
             {isHost ? (
@@ -750,6 +805,199 @@ export function LobbyPage({
               </span>
             )}
           </div>
+
+          <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm">
+            <span className="font-code text-label-sm uppercase text-on-surface-variant">
+              COOLDOWN KILL
+            </span>
+            {isHost ? (
+              <div className="flex items-center justify-between gap-gutter-xs">
+                <button
+                  type="button"
+                  disabled={settings.cooldown <= MIN_COOLDOWN}
+                  aria-label="Riduci cooldown"
+                  onClick={() => void handleChangeCooldown(-COOLDOWN_STEP)}
+                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <Minus className="w-5 h-5" aria-hidden="true" />
+                </button>
+                <span className="font-code text-headline-md text-on-surface tabular-nums">
+                  {settings.cooldown}s
+                </span>
+                <button
+                  type="button"
+                  disabled={settings.cooldown >= MAX_COOLDOWN}
+                  aria-label="Aumenta cooldown"
+                  onClick={() => void handleChangeCooldown(COOLDOWN_STEP)}
+                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <Plus className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <span className="font-code text-headline-md text-on-surface tabular-nums min-h-[44px] flex items-center">
+                {settings.cooldown}s
+              </span>
+            )}
+          </div>
+
+          <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm">
+            <span className="font-code text-label-sm uppercase text-on-surface-variant">
+              CD SABOTAGGIO
+            </span>
+            {isHost ? (
+              <div className="flex items-center justify-between gap-gutter-xs">
+                <button
+                  type="button"
+                  disabled={settings.sabotageCooldown <= MIN_SABOTAGE_COOLDOWN}
+                  aria-label="Riduci cooldown sabotaggio"
+                  onClick={() =>
+                    void handleChangeSabotageCooldown(-SABOTAGE_COOLDOWN_STEP)
+                  }
+                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <Minus className="w-5 h-5" aria-hidden="true" />
+                </button>
+                <span className="font-code text-headline-md text-on-surface tabular-nums">
+                  {settings.sabotageCooldown}s
+                </span>
+                <button
+                  type="button"
+                  disabled={settings.sabotageCooldown >= MAX_SABOTAGE_COOLDOWN}
+                  aria-label="Aumenta cooldown sabotaggio"
+                  onClick={() =>
+                    void handleChangeSabotageCooldown(SABOTAGE_COOLDOWN_STEP)
+                  }
+                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <Plus className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <span className="font-code text-headline-md text-on-surface tabular-nums min-h-[44px] flex items-center">
+                {settings.sabotageCooldown}s
+              </span>
+            )}
+          </div>
+
+          <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm col-span-2">
+            <span className="font-code text-label-sm uppercase text-on-surface-variant">
+              DURATA SABOTAGGIO
+            </span>
+            {isHost ? (
+              <div className="flex items-center justify-between gap-gutter-xs">
+                <button
+                  type="button"
+                  disabled={settings.sabotageDuration <= MIN_SABOTAGE_DURATION}
+                  aria-label="Riduci durata sabotaggio"
+                  onClick={() =>
+                    void handleChangeSabotageDuration(-SABOTAGE_DURATION_STEP)
+                  }
+                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <Minus className="w-5 h-5" aria-hidden="true" />
+                </button>
+                <span className="font-code text-headline-md text-on-surface tabular-nums">
+                  {settings.sabotageDuration}s
+                </span>
+                <button
+                  type="button"
+                  disabled={settings.sabotageDuration >= MAX_SABOTAGE_DURATION}
+                  aria-label="Aumenta durata sabotaggio"
+                  onClick={() =>
+                    void handleChangeSabotageDuration(SABOTAGE_DURATION_STEP)
+                  }
+                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
+                >
+                  <Plus className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <span className="font-code text-headline-md text-on-surface tabular-nums min-h-[44px] flex items-center">
+                {settings.sabotageDuration}s
+              </span>
+            )}
+          </div>
+        </section>
+
+        <section
+          className="bg-surface border border-outline rounded-md p-gutter-md flex flex-col gap-gutter-md"
+          aria-label="Task attive"
+        >
+          <div className="flex items-center justify-between gap-gutter-sm">
+            <h2 className="font-code text-label-sm uppercase text-on-surface-variant">
+              TASK ATTIVE
+            </h2>
+            <span className="font-code text-label-sm uppercase text-on-surface tabular-nums">
+              {activeMinigameCount}/{MINIGAMES.length}
+            </span>
+          </div>
+
+          {isHost ? (
+            <div className="flex flex-col gap-gutter-md">
+              {TASK_CATEGORY_SECTIONS.map((section) => {
+                const items = MINIGAMES.filter(
+                  (m) => m.category === section.key,
+                );
+                if (items.length === 0) {
+                  return null;
+                }
+                return (
+                  <div key={section.key} className="flex flex-col gap-gutter-xs">
+                    <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                      {section.label}
+                    </span>
+                    <div className="flex flex-col gap-gutter-xs">
+                      {items.map((def) => {
+                        const enabled = isMinigameEnabled(def, settings);
+                        return (
+                          <div
+                            key={def.id}
+                            className="min-h-[44px] bg-background border border-outline rounded px-gutter-md py-gutter-xs flex items-center justify-between gap-gutter-sm"
+                          >
+                            <span
+                              className={`font-body text-body-md truncate ${
+                                enabled
+                                  ? 'text-on-surface'
+                                  : 'text-on-surface-variant'
+                              }`}
+                            >
+                              {def.title}
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={enabled}
+                              aria-label={def.title}
+                              onClick={() => void handleToggleMinigame(def)}
+                              className={`min-h-[44px] px-gutter-md rounded border font-code text-label-sm uppercase shrink-0 transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus ${
+                                enabled
+                                  ? 'bg-success border-success text-on-success'
+                                  : 'bg-surface-container border-outline text-on-surface-variant'
+                              }`}
+                            >
+                              {enabled ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-gutter-sm">
+              {enabledMinigames.map((def) => (
+                <span
+                  key={def.id}
+                  className="min-h-[44px] px-gutter-md rounded border border-outline bg-background text-on-surface font-body text-body-md inline-flex items-center"
+                >
+                  {def.title}
+                </span>
+              ))}
+            </div>
+          )}
         </section>
 
         {(isHost || settings.postItEnabled) && (
@@ -876,7 +1124,12 @@ export function LobbyPage({
               )}
               <Button
                 variant="primary"
-                disabled={!canStart || isStarting || isUpdatingSettings}
+                disabled={
+                  !canStart ||
+                  activeMinigameCount === 0 ||
+                  isStarting ||
+                  isUpdatingSettings
+                }
                 onClick={() => void handleStartGame()}
               >
                 {isStarting ? 'AVVIO IN CORSO' : 'AVVIA PARTITA'}

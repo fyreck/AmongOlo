@@ -42,6 +42,9 @@ export interface Vote {
 export interface RoomSettings {
   impostors: number;
   cooldown: number;
+  sabotageCooldown: number;
+  sabotageDuration: number;
+  disabledMinigames: string[];
   rooms: string[];
   tasksPerPlayer: number;
   meetingTime: number;
@@ -52,6 +55,9 @@ export interface RoomSettings {
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   impostors: 1,
   cooldown: 45,
+  sabotageCooldown: 30,
+  sabotageDuration: 45,
+  disabledMinigames: [],
   rooms: ['Cucina', 'Garage', 'Bagno', 'Salotto', 'Cantina'],
   tasksPerPlayer: 4,
   meetingTime: 120,
@@ -71,6 +77,7 @@ export interface Room {
   sabotage_ends_at: string | null;
   sabotage_defusers: string[];
   sabotage_hub_defused: boolean;
+  last_sabotage_ended_at: string | null;
   winner: 'CREW' | 'IMPOSTORS' | null;
   win_reason: string | null;
   round_started_at: string | null;
@@ -100,6 +107,12 @@ export const MAX_IMPOSTORS = 3;
 export const MIN_COOLDOWN = 15;
 export const MAX_COOLDOWN = 90;
 export const COOLDOWN_STEP = 5;
+export const MIN_SABOTAGE_COOLDOWN = 15;
+export const MAX_SABOTAGE_COOLDOWN = 120;
+export const SABOTAGE_COOLDOWN_STEP = 5;
+export const MIN_SABOTAGE_DURATION = 20;
+export const MAX_SABOTAGE_DURATION = 120;
+export const SABOTAGE_DURATION_STEP = 5;
 export const MIN_TASKS_PER_PLAYER = 2;
 export const MAX_TASKS_PER_PLAYER = 8;
 export const MIN_PLAYERS_TO_START = 3;
@@ -174,6 +187,30 @@ export function normalizeRoomSettings(
       ? Math.round(raw.cooldown)
       : DEFAULT_ROOM_SETTINGS.cooldown;
 
+  const sabotageCooldownValue =
+    typeof raw?.sabotageCooldown === 'number' && Number.isFinite(raw.sabotageCooldown)
+      ? Math.round(raw.sabotageCooldown)
+      : DEFAULT_ROOM_SETTINGS.sabotageCooldown;
+
+  const sabotageDurationValue =
+    typeof raw?.sabotageDuration === 'number' && Number.isFinite(raw.sabotageDuration)
+      ? Math.round(raw.sabotageDuration)
+      : DEFAULT_ROOM_SETTINGS.sabotageDuration;
+
+  const disabledMinigames: string[] = [];
+  if (Array.isArray(raw?.disabledMinigames)) {
+    const seen = new Set<string>();
+    for (const item of raw.disabledMinigames) {
+      if (typeof item === 'string') {
+        const trimmed = item.trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          disabledMinigames.push(trimmed);
+        }
+      }
+    }
+  }
+
   const roomsValue = Array.isArray(raw?.rooms)
     ? raw.rooms
         .filter((item): item is string => typeof item === 'string')
@@ -210,6 +247,17 @@ export function normalizeRoomSettings(
   return {
     impostors: clamp(impostorsValue, MIN_IMPOSTORS, MAX_IMPOSTORS),
     cooldown: clamp(cooldownValue, MIN_COOLDOWN, MAX_COOLDOWN),
+    sabotageCooldown: clamp(
+      sabotageCooldownValue,
+      MIN_SABOTAGE_COOLDOWN,
+      MAX_SABOTAGE_COOLDOWN,
+    ),
+    sabotageDuration: clamp(
+      sabotageDurationValue,
+      MIN_SABOTAGE_DURATION,
+      MAX_SABOTAGE_DURATION,
+    ),
+    disabledMinigames,
     rooms: roomsValue.length > 0 ? roomsValue : [...DEFAULT_ROOM_SETTINGS.rooms],
     tasksPerPlayer,
     meetingTime,
