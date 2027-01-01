@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { TimerStepperInput } from '@/components/ui/TimerStepperInput';
 import { haptics } from '@/lib/haptics';
 import { buildRoomInviteUrl, copyTextToClipboard } from '@/lib/inviteLink';
 import {
@@ -30,12 +31,13 @@ import {
 } from '@/minigames/registry';
 import {
   COOLDOWN_STEP,
-  MAX_COOLDOWN,
-  MAX_SABOTAGE_COOLDOWN,
-  MAX_SABOTAGE_DURATION,
+  EMERGENCY_COOLDOWN_STEP,
   MAX_TASKS_PER_PLAYER,
+  MEETING_TIME_STEP,
   MIN_COOLDOWN,
+  MIN_EMERGENCY_COOLDOWN,
   MIN_IMPOSTORS,
+  MIN_MEETING_TIME,
   MIN_PLAYERS_TO_START,
   MIN_SABOTAGE_COOLDOWN,
   MIN_SABOTAGE_DURATION,
@@ -300,12 +302,9 @@ export function LobbyPage({
     });
   };
 
-  const handleChangeCooldown = async (delta: number) => {
+  const handleSetCooldown = async (rawValue: number) => {
     const current = latestSettingsRef.current;
-    const nextValue = Math.min(
-      MAX_COOLDOWN,
-      Math.max(MIN_COOLDOWN, current.cooldown + delta),
-    );
+    const nextValue = Math.max(MIN_COOLDOWN, Math.round(rawValue));
     if (nextValue === current.cooldown) {
       return;
     }
@@ -315,12 +314,9 @@ export function LobbyPage({
     });
   };
 
-  const handleChangeSabotageCooldown = async (delta: number) => {
+  const handleSetSabotageCooldown = async (rawValue: number) => {
     const current = latestSettingsRef.current;
-    const nextValue = Math.min(
-      MAX_SABOTAGE_COOLDOWN,
-      Math.max(MIN_SABOTAGE_COOLDOWN, current.sabotageCooldown + delta),
-    );
+    const nextValue = Math.max(MIN_SABOTAGE_COOLDOWN, Math.round(rawValue));
     if (nextValue === current.sabotageCooldown) {
       return;
     }
@@ -330,18 +326,39 @@ export function LobbyPage({
     });
   };
 
-  const handleChangeSabotageDuration = async (delta: number) => {
+  const handleSetSabotageDuration = async (rawValue: number) => {
     const current = latestSettingsRef.current;
-    const nextValue = Math.min(
-      MAX_SABOTAGE_DURATION,
-      Math.max(MIN_SABOTAGE_DURATION, current.sabotageDuration + delta),
-    );
+    const nextValue = Math.max(MIN_SABOTAGE_DURATION, Math.round(rawValue));
     if (nextValue === current.sabotageDuration) {
       return;
     }
     await applySettingsUpdate({
       ...current,
       sabotageDuration: nextValue,
+    });
+  };
+
+  const handleSetEmergencyCooldown = async (rawValue: number) => {
+    const current = latestSettingsRef.current;
+    const nextValue = Math.max(MIN_EMERGENCY_COOLDOWN, Math.round(rawValue));
+    if (nextValue === current.emergencyCooldown) {
+      return;
+    }
+    await applySettingsUpdate({
+      ...current,
+      emergencyCooldown: nextValue,
+    });
+  };
+
+  const handleSetMeetingTime = async (rawValue: number) => {
+    const current = latestSettingsRef.current;
+    const nextValue = Math.max(MIN_MEETING_TIME, Math.round(rawValue));
+    if (nextValue === current.meetingTime) {
+      return;
+    }
+    await applySettingsUpdate({
+      ...current,
+      meetingTime: nextValue,
     });
   };
 
@@ -806,118 +823,70 @@ export function LobbyPage({
             )}
           </div>
 
-          <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm">
-            <span className="font-code text-label-sm uppercase text-on-surface-variant">
-              COOLDOWN KILL
-            </span>
-            {isHost ? (
-              <div className="flex items-center justify-between gap-gutter-xs">
-                <button
-                  type="button"
-                  disabled={settings.cooldown <= MIN_COOLDOWN}
-                  aria-label="Riduci cooldown"
-                  onClick={() => void handleChangeCooldown(-COOLDOWN_STEP)}
-                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  <Minus className="w-5 h-5" aria-hidden="true" />
-                </button>
-                <span className="font-code text-headline-md text-on-surface tabular-nums">
-                  {settings.cooldown}s
-                </span>
-                <button
-                  type="button"
-                  disabled={settings.cooldown >= MAX_COOLDOWN}
-                  aria-label="Aumenta cooldown"
-                  onClick={() => void handleChangeCooldown(COOLDOWN_STEP)}
-                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  <Plus className="w-5 h-5" aria-hidden="true" />
-                </button>
-              </div>
-            ) : (
-              <span className="font-code text-headline-md text-on-surface tabular-nums min-h-[44px] flex items-center">
-                {settings.cooldown}s
-              </span>
-            )}
-          </div>
+          <TimerStepperInput
+            label="COOLDOWN KILL"
+            value={settings.cooldown}
+            min={MIN_COOLDOWN}
+            step={COOLDOWN_STEP}
+            isHost={isHost}
+            onChange={(next) => void handleSetCooldown(next)}
+            decreaseLabel="Riduci cooldown kill"
+            increaseLabel="Aumenta cooldown kill"
+            inputLabel="Valore cooldown kill in secondi"
+            className="col-span-2"
+          />
 
-          <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm">
-            <span className="font-code text-label-sm uppercase text-on-surface-variant">
-              CD SABOTAGGIO
-            </span>
-            {isHost ? (
-              <div className="flex items-center justify-between gap-gutter-xs">
-                <button
-                  type="button"
-                  disabled={settings.sabotageCooldown <= MIN_SABOTAGE_COOLDOWN}
-                  aria-label="Riduci cooldown sabotaggio"
-                  onClick={() =>
-                    void handleChangeSabotageCooldown(-SABOTAGE_COOLDOWN_STEP)
-                  }
-                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  <Minus className="w-5 h-5" aria-hidden="true" />
-                </button>
-                <span className="font-code text-headline-md text-on-surface tabular-nums">
-                  {settings.sabotageCooldown}s
-                </span>
-                <button
-                  type="button"
-                  disabled={settings.sabotageCooldown >= MAX_SABOTAGE_COOLDOWN}
-                  aria-label="Aumenta cooldown sabotaggio"
-                  onClick={() =>
-                    void handleChangeSabotageCooldown(SABOTAGE_COOLDOWN_STEP)
-                  }
-                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  <Plus className="w-5 h-5" aria-hidden="true" />
-                </button>
-              </div>
-            ) : (
-              <span className="font-code text-headline-md text-on-surface tabular-nums min-h-[44px] flex items-center">
-                {settings.sabotageCooldown}s
-              </span>
-            )}
-          </div>
+          <TimerStepperInput
+            label="COOLDOWN SABOTAGGIO"
+            value={settings.sabotageCooldown}
+            min={MIN_SABOTAGE_COOLDOWN}
+            step={SABOTAGE_COOLDOWN_STEP}
+            isHost={isHost}
+            onChange={(next) => void handleSetSabotageCooldown(next)}
+            decreaseLabel="Riduci cooldown sabotaggio"
+            increaseLabel="Aumenta cooldown sabotaggio"
+            inputLabel="Valore cooldown sabotaggio in secondi"
+            className="col-span-2"
+          />
 
-          <div className="bg-surface border border-outline rounded px-gutter-sm py-gutter-md flex flex-col gap-gutter-sm col-span-2">
-            <span className="font-code text-label-sm uppercase text-on-surface-variant">
-              DURATA SABOTAGGIO
-            </span>
-            {isHost ? (
-              <div className="flex items-center justify-between gap-gutter-xs">
-                <button
-                  type="button"
-                  disabled={settings.sabotageDuration <= MIN_SABOTAGE_DURATION}
-                  aria-label="Riduci durata sabotaggio"
-                  onClick={() =>
-                    void handleChangeSabotageDuration(-SABOTAGE_DURATION_STEP)
-                  }
-                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  <Minus className="w-5 h-5" aria-hidden="true" />
-                </button>
-                <span className="font-code text-headline-md text-on-surface tabular-nums">
-                  {settings.sabotageDuration}s
-                </span>
-                <button
-                  type="button"
-                  disabled={settings.sabotageDuration >= MAX_SABOTAGE_DURATION}
-                  aria-label="Aumenta durata sabotaggio"
-                  onClick={() =>
-                    void handleChangeSabotageDuration(SABOTAGE_DURATION_STEP)
-                  }
-                  className="min-h-[44px] min-w-[44px] bg-surface-container hover:bg-background border border-outline rounded flex items-center justify-center text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-focus disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  <Plus className="w-5 h-5" aria-hidden="true" />
-                </button>
-              </div>
-            ) : (
-              <span className="font-code text-headline-md text-on-surface tabular-nums min-h-[44px] flex items-center">
-                {settings.sabotageDuration}s
-              </span>
-            )}
-          </div>
+          <TimerStepperInput
+            label="DURATA SABOTAGGIO"
+            value={settings.sabotageDuration}
+            min={MIN_SABOTAGE_DURATION}
+            step={SABOTAGE_DURATION_STEP}
+            isHost={isHost}
+            onChange={(next) => void handleSetSabotageDuration(next)}
+            decreaseLabel="Riduci durata sabotaggio"
+            increaseLabel="Aumenta durata sabotaggio"
+            inputLabel="Valore durata sabotaggio in secondi"
+            className="col-span-2"
+          />
+
+          <TimerStepperInput
+            label="COOLDOWN EMERGENZA HUB"
+            value={settings.emergencyCooldown}
+            min={MIN_EMERGENCY_COOLDOWN}
+            step={EMERGENCY_COOLDOWN_STEP}
+            isHost={isHost}
+            onChange={(next) => void handleSetEmergencyCooldown(next)}
+            decreaseLabel="Riduci cooldown emergenza hub"
+            increaseLabel="Aumenta cooldown emergenza hub"
+            inputLabel="Valore cooldown emergenza hub in secondi"
+            className="col-span-2"
+          />
+
+          <TimerStepperInput
+            label="DURATA RIUNIONE"
+            value={settings.meetingTime}
+            min={MIN_MEETING_TIME}
+            step={MEETING_TIME_STEP}
+            isHost={isHost}
+            onChange={(next) => void handleSetMeetingTime(next)}
+            decreaseLabel="Riduci durata riunione"
+            increaseLabel="Aumenta durata riunione"
+            inputLabel="Valore durata riunione in secondi"
+            className="col-span-2"
+          />
         </section>
 
         <section
@@ -955,15 +924,22 @@ export function LobbyPage({
                             key={def.id}
                             className="min-h-[44px] bg-background border border-outline rounded px-gutter-md py-gutter-xs flex items-center justify-between gap-gutter-sm"
                           >
-                            <span
-                              className={`font-body text-body-md truncate ${
-                                enabled
-                                  ? 'text-on-surface'
-                                  : 'text-on-surface-variant'
-                              }`}
-                            >
-                              {def.title}
-                            </span>
+                            <div className="flex flex-col min-w-0">
+                              <span
+                                className={`font-body text-body-md truncate ${
+                                  enabled
+                                    ? 'text-on-surface'
+                                    : 'text-on-surface-variant'
+                                }`}
+                              >
+                                {def.title}
+                              </span>
+                              {def.isMultiRoom && settings.rooms.length < 2 && (
+                                <span className="font-code text-label-sm uppercase text-primary">
+                                  SERVONO ALMENO 2 STANZE
+                                </span>
+                              )}
+                            </div>
                             <button
                               type="button"
                               role="switch"

@@ -299,6 +299,16 @@ export function CrewGameplayPage({
 
         <div className="flex flex-col gap-gutter-md">
           {myTasks.map((task) => {
+            const totalSteps = task.total_steps ?? 1;
+            const currentStep = task.current_step ?? 1;
+            const isMultiStep = totalSteps > 1;
+            const activeLocation =
+              isMultiStep && currentStep >= 2 && task.second_location
+                ? task.second_location
+                : task.location;
+            const locationLabel = isMultiStep
+              ? `${activeLocation} • STEP ${Math.min(currentStep, totalSteps)}/${totalSteps}`
+              : activeLocation;
             const alibiTarget =
               task.minigame === 'ALIBI' && !task.completed && playerStatus === 'ALIVE'
                 ? pickAlibiTarget(task.id, playerId, players)
@@ -319,8 +329,8 @@ export function CrewGameplayPage({
                 }`}
               >
                 <div className="flex flex-col gap-gutter-xs min-w-0">
-                  <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                    {task.location}
+                  <span className="font-code text-label-sm uppercase text-on-surface-variant tabular-nums">
+                    {locationLabel}
                   </span>
                   <span
                     className={`font-headline text-headline-md text-on-surface ${
@@ -329,6 +339,16 @@ export function CrewGameplayPage({
                   >
                     {task.title}
                   </span>
+                  {!task.completed && isMultiStep && currentStep === 1 && task.second_location && (
+                    <span className="font-code text-label-sm uppercase text-on-surface-variant truncate">
+                      POI: {task.second_location}
+                    </span>
+                  )}
+                  {!task.completed && isMultiStep && currentStep >= 2 && (
+                    <span className="font-code text-label-sm uppercase text-success truncate">
+                      STEP 1 COMPLETATO • ULTIMA FASE
+                    </span>
+                  )}
                   {alibiTarget && (
                     <span className="font-code text-label-sm uppercase text-on-background truncate">
                       CHIEDI A: {alibiTarget.name}
@@ -342,6 +362,13 @@ export function CrewGameplayPage({
                     aria-label="Completata"
                   >
                     <Check className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                ) : isMultiStep && currentStep >= 2 ? (
+                  <div
+                    className="w-10 h-10 rounded bg-surface-container border border-success text-success font-code text-label-sm tabular-nums flex items-center justify-center shrink-0"
+                    aria-label={`Step ${currentStep} di ${totalSteps}`}
+                  >
+                    1/2
                   </div>
                 ) : (
                   <div
@@ -400,6 +427,7 @@ export function CrewGameplayPage({
         roomId={room.id}
         room={room}
         players={players}
+        tasks={tasks}
         playerId={playerId}
         playerStatus={playerStatus}
         onTaskCompleted={onTaskUpdated}

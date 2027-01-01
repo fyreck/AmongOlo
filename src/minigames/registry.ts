@@ -2,8 +2,12 @@ import type { ComponentType } from 'react';
 import { AlibiMinigame } from '@/minigames/AlibiMinigame';
 import { BalanceMinigame } from '@/minigames/BalanceMinigame';
 import { BlindTimerMinigame } from '@/minigames/BlindTimerMinigame';
+import { CaptchaMinigame } from '@/minigames/CaptchaMinigame';
 import { HoldMinigame } from '@/minigames/HoldMinigame';
 import { IrlChallengeMinigame } from '@/minigames/IrlChallengeMinigame';
+import { MemoryMinigame } from '@/minigames/MemoryMinigame';
+import { MultiRoomMinigame } from '@/minigames/MultiRoomMinigame';
+import { PipesMinigame } from '@/minigames/PipesMinigame';
 import { PostItMinigame } from '@/minigames/PostItMinigame';
 import { SequenceMinigame } from '@/minigames/SequenceMinigame';
 import { ShakeMinigame } from '@/minigames/ShakeMinigame';
@@ -22,6 +26,8 @@ export interface MinigameDefinition {
   category: MinigameCategory;
   shortDescription: string;
   requiresPostItCode?: boolean;
+  maxPerPlayer?: number;
+  isMultiRoom?: boolean;
   component: ComponentType<MinigameProps>;
 }
 
@@ -53,6 +59,28 @@ export const MINIGAMES: readonly MinigameDefinition[] = [
     category: 'CLASSIC',
     shortDescription: 'Mantieni premuto il pulsante centrale per 7.5 secondi continui.',
     component: HoldMinigame,
+  },
+  {
+    id: 'CAPTCHA',
+    title: 'Verifica CAPTCHA',
+    category: 'CLASSIC',
+    shortDescription: 'Supera una sfida anti-bot casuale tra 4 stili diversi.',
+    maxPerPlayer: 2,
+    component: CaptchaMinigame,
+  },
+  {
+    id: 'PIPES',
+    title: 'Collega i tubi',
+    category: 'CLASSIC',
+    shortDescription: 'Ruota i raccordi di 90° per portare il flusso da IN a OUT.',
+    component: PipesMinigame,
+  },
+  {
+    id: 'MEMORY',
+    title: 'Abbina i simboli',
+    category: 'CLASSIC',
+    shortDescription: 'Trova tutte le 6 coppie di simboli uguali nella griglia.',
+    component: MemoryMinigame,
   },
   {
     id: 'SWIPE',
@@ -110,6 +138,14 @@ export const MINIGAMES: readonly MinigameDefinition[] = [
     category: 'IRL',
     shortDescription: 'Esegui la piccola azione fisica assegnata alla stanza e conferma.',
     component: IrlChallengeMinigame,
+  },
+  {
+    id: 'MULTI_ROOM',
+    title: 'Missione doppia (2 stanze)',
+    category: 'IRL',
+    shortDescription: 'Completa una missione divisa in 2 step tra due stanze diverse.',
+    isMultiRoom: true,
+    component: MultiRoomMinigame,
   },
 ];
 

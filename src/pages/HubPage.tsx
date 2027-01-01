@@ -29,7 +29,6 @@ import { EndedPage } from '@/pages/EndedPage';
 import {
   MEETING_RESULT_DURATION_SECONDS,
   MIN_PLAYERS_TO_START,
-  ROUND_GRACE_SECONDS,
   SABOTAGE_REQUIRED_PHONE_DEFUSERS,
   getMaxImpostorsForPlayers,
   type Player,
@@ -110,15 +109,16 @@ export function HubPage({
   const phonesReady = defuserCount >= SABOTAGE_REQUIRED_PHONE_DEFUSERS;
   const hubDefused = room.sabotage_hub_defused;
 
+  const emergencyCooldownSec = room.settings.emergencyCooldown;
   const roundStartMs = room.round_started_at
     ? Date.parse(room.round_started_at)
     : Number.NaN;
   const roundElapsedSec = Number.isNaN(roundStartMs)
-    ? ROUND_GRACE_SECONDS
+    ? emergencyCooldownSec
     : Math.max(0, (nowMs - roundStartMs) / 1000);
   const graceWaitSec = Math.max(
     0,
-    Math.ceil(ROUND_GRACE_SECONDS - roundElapsedSec),
+    Math.ceil(emergencyCooldownSec - roundElapsedSec),
   );
   const canCallEmergency =
     room.status === 'PLAYING' &&
@@ -697,6 +697,24 @@ export function HubPage({
                       </span>
                       <span className="font-code text-headline-md text-on-surface tabular-nums">
                         {room.settings.sabotageDuration}s
+                      </span>
+                    </div>
+
+                    <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        CD EMERGENZA
+                      </span>
+                      <span className="font-code text-headline-md text-on-surface tabular-nums">
+                        {room.settings.emergencyCooldown}s
+                      </span>
+                    </div>
+
+                    <div className="bg-background border border-outline rounded p-gutter-sm flex flex-col gap-gutter-xs">
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant">
+                        RIUNIONE
+                      </span>
+                      <span className="font-code text-headline-md text-on-surface tabular-nums">
+                        {room.settings.meetingTime}s
                       </span>
                     </div>
 

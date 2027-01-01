@@ -43,6 +43,7 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
     null,
   );
   const [runNonce, setRunNonce] = useState(0);
+  const [testStep, setTestStep] = useState<1 | 2>(1);
   const [isFinishing, setIsFinishing] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
 
@@ -63,12 +64,22 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
   }, [clearPopupTimer]);
 
   const postItCode = SIMULATED_POST_IT_CODES[selectedRoom] ?? '2486';
+  const selectedRoomIndex = TEST_ROOMS.indexOf(
+    selectedRoom as (typeof TEST_ROOMS)[number],
+  );
+  const simulatedSecondRoom =
+    TEST_ROOMS[(Math.max(0, selectedRoomIndex) + 1) % TEST_ROOMS.length] ??
+    'Salotto';
 
   const simulatedContext = useMemo<MinigameContext>(() => {
     const id = activeMinigame?.id ?? 'TEST';
     return {
       taskId: `test-${id}-${selectedRoom}-${runNonce}`,
       location: selectedRoom,
+      secondLocation: simulatedSecondRoom,
+      currentStep: testStep,
+      totalSteps: activeMinigame?.isMultiRoom ? 2 : 1,
+      variantIndex: runNonce,
       isFake: false,
       playerStatus,
       playerId: 'test-player-self',
@@ -106,7 +117,16 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
       ],
       isTestMode: true,
     };
-  }, [activeMinigame?.id, playerStatus, postItCode, runNonce, selectedRoom]);
+  }, [
+    activeMinigame?.id,
+    activeMinigame?.isMultiRoom,
+    playerStatus,
+    postItCode,
+    runNonce,
+    selectedRoom,
+    simulatedSecondRoom,
+    testStep,
+  ]);
 
   const handleOpenMinigame = (definition: MinigameDefinition) => {
     haptics.tap();
@@ -114,6 +134,7 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
     completingRef.current = false;
     setIsFinishing(false);
     setIsCompleted(false);
+    setTestStep(1);
     setRunNonce((prev) => prev + 1);
     setActiveMinigame(definition);
   };
@@ -123,6 +144,7 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
     clearPopupTimer();
     completingRef.current = false;
     setActiveMinigame(null);
+    setTestStep(1);
     setIsFinishing(false);
     setIsCompleted(false);
   }, [clearPopupTimer]);
@@ -131,6 +153,7 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
     haptics.tap();
     clearPopupTimer();
     completingRef.current = false;
+    setTestStep(1);
     setIsFinishing(false);
     setIsCompleted(false);
     setRunNonce((prev) => prev + 1);
@@ -138,6 +161,11 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
 
   const handleComplete = useCallback(() => {
     if (completingRef.current) {
+      return;
+    }
+    if (activeMinigame?.isMultiRoom && testStep === 1) {
+      haptics.minigameStep();
+      setTestStep(2);
       return;
     }
     completingRef.current = true;
@@ -153,9 +181,13 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
       popupTimerRef.current = null;
       setIsCompleted(true);
     }, SHOW_POPUP_DELAY_MS);
-  }, [activeMinigame, clearPopupTimer]);
+  }, [activeMinigame, clearPopupTimer, testStep]);
 
   const ActiveComponent = activeMinigame?.component ?? null;
+  const activeTestRoom =
+    activeMinigame?.isMultiRoom && testStep === 2
+      ? simulatedSecondRoom
+      : selectedRoom;
 
   return (
     <div className="min-h-screen w-full max-w-md mx-auto flex flex-col bg-background">
@@ -339,8 +371,10 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
         >
           <header className="w-full max-w-md mx-auto px-page-margin pt-gutter-lg pb-gutter-md border-b border-outline flex items-center justify-between gap-gutter-md">
             <div className="flex flex-col gap-gutter-xs min-w-0">
-              <span className="font-code text-label-sm uppercase text-on-surface-variant truncate">
-                {selectedRoom} • {playerStatus === 'GHOST' ? 'FANTASMA' : 'VIVO'}
+              <span className="font-code text-label-sm uppercase text-on-surface-variant truncate tabular-nums">
+                {activeMinigame.isMultiRoom
+                  ? `${activeTestRoom} • STEP ${testStep}/2`
+                  : `${selectedRoom} • ${playerStatus === 'GHOST' ? 'FANTASMA' : 'VIVO'}`}
               </span>
               <h2
                 id="test-minigame-modal-title"
@@ -381,7 +415,7 @@ export function MinigameTestPage({ onExit }: MinigameTestPageProps) {
             ) : ActiveComponent ? (
               <div className={isFinishing ? 'w-full pointer-events-none' : 'w-full'}>
                 <ActiveComponent
-                  key={`${activeMinigame.id}-${runNonce}`}
+                  key={`${activeMinigame.id}-${runNonce}-${testStep}`}
                   onComplete={handleComplete}
                   context={simulatedContext}
                 />

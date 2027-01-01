@@ -223,7 +223,7 @@ export function ImpostorGameplayPage({
         ? `COOLDOWN SABOTAGGIO (${formatTimer(sabotageCooldownRemainingSec)})`
         : isStartingSabotage
           ? 'AVVIO SABOTAGGIO'
-          : `AVVIA SABOTAGGIO (${sabotageDurationTotal}s)`;
+          : `AVVIA SABOTAGGIO (${sabotageDurationTotal >= 60 ? formatTimer(sabotageDurationTotal) : `${sabotageDurationTotal}s`})`;
 
   return (
     <div className="min-h-screen w-full max-w-md mx-auto flex flex-col">
@@ -370,6 +370,16 @@ export function ImpostorGameplayPage({
           </h2>
           <div className="flex flex-col gap-gutter-sm">
             {fakeTasks.map((task) => {
+              const totalSteps = task.total_steps ?? 1;
+              const currentStep = task.current_step ?? 1;
+              const isMultiStep = totalSteps > 1;
+              const activeLocation =
+                isMultiStep && currentStep >= 2 && task.second_location
+                  ? task.second_location
+                  : task.location;
+              const locationLabel = isMultiStep
+                ? `${activeLocation} • STEP ${Math.min(currentStep, totalSteps)}/${totalSteps}`
+                : activeLocation;
               const alibiTarget =
                 task.minigame === 'ALIBI' && !task.completed && !isGhost
                   ? pickAlibiTarget(task.id, playerId, players)
@@ -390,8 +400,8 @@ export function ImpostorGameplayPage({
                   }`}
                 >
                   <div className="flex flex-col gap-gutter-xs min-w-0">
-                    <span className="font-code text-label-sm uppercase text-on-surface-variant">
-                      {task.location}
+                    <span className="font-code text-label-sm uppercase text-on-surface-variant tabular-nums">
+                      {locationLabel}
                     </span>
                     <span
                       className={`font-body text-body-md text-on-surface-variant ${
@@ -400,6 +410,16 @@ export function ImpostorGameplayPage({
                     >
                       {task.title}
                     </span>
+                    {!task.completed && isMultiStep && currentStep === 1 && task.second_location && (
+                      <span className="font-code text-label-sm uppercase text-on-surface-variant truncate">
+                        POI: {task.second_location}
+                      </span>
+                    )}
+                    {!task.completed && isMultiStep && currentStep >= 2 && (
+                      <span className="font-code text-label-sm uppercase text-success truncate">
+                        STEP 1 COMPLETATO • ULTIMA FASE
+                      </span>
+                    )}
                     {alibiTarget && (
                       <span className="font-code text-label-sm uppercase text-on-background truncate">
                         CHIEDI A: {alibiTarget.name}
@@ -413,6 +433,13 @@ export function ImpostorGameplayPage({
                       aria-label="Completata"
                     >
                       <Check className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                  ) : isMultiStep && currentStep >= 2 ? (
+                    <div
+                      className="w-8 h-8 rounded bg-surface-container border border-success text-success font-code text-label-sm tabular-nums flex items-center justify-center shrink-0"
+                      aria-label={`Step ${currentStep} di ${totalSteps}`}
+                    >
+                      1/2
                     </div>
                   ) : (
                     <div
@@ -448,6 +475,7 @@ export function ImpostorGameplayPage({
         roomId={room.id}
         room={room}
         players={players}
+        tasks={tasks}
         playerId={playerId}
         playerStatus={currentPlayer?.status ?? 'ALIVE'}
         onTaskCompleted={onTaskUpdated}

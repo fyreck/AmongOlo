@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS public.rooms (
   code text UNIQUE NOT NULL,
   status text NOT NULL DEFAULT 'LOBBY', -- LOBBY | REVEAL | PLAYING | MEETING | VOTING | ENDED
   host_id text NOT NULL,
-  settings jsonb NOT NULL DEFAULT '{"impostors": 1, "cooldown": 45, "sabotageCooldown": 30, "sabotageDuration": 45, "disabledMinigames": [], "rooms": ["Cucina", "Garage", "Bagno", "Salotto", "Cantina"], "tasksPerPlayer": 4, "meetingTime": 120}'::jsonb,
+  settings jsonb NOT NULL DEFAULT '{"impostors": 1, "cooldown": 45, "sabotageCooldown": 30, "sabotageDuration": 45, "emergencyCooldown": 30, "disabledMinigames": [], "rooms": ["Cucina", "Garage", "Bagno", "Salotto", "Cantina"], "tasksPerPlayer": 4, "meetingTime": 120}'::jsonb,
   meeting_count int NOT NULL DEFAULT 0,
   meeting_reason text,
   meeting_ends_at timestamptz,
@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS public.tasks (
   room_id uuid NOT NULL REFERENCES public.rooms(id) ON DELETE CASCADE,
   player_id text NOT NULL REFERENCES public.players(id) ON DELETE CASCADE,
   location text NOT NULL,
+  second_location text,
+  current_step int NOT NULL DEFAULT 1,
+  total_steps int NOT NULL DEFAULT 1,
   minigame text NOT NULL, -- WIRES | TIMING | SEQUENCE | HOLD
   title text NOT NULL,
   completed boolean NOT NULL DEFAULT false,
@@ -358,7 +361,7 @@ BEGIN
 
   v_settings := coalesce(
     p_settings,
-    '{"impostors": 1, "cooldown": 45, "sabotageCooldown": 30, "sabotageDuration": 45, "disabledMinigames": [], "rooms": ["Cucina", "Garage", "Bagno", "Salotto", "Cantina"], "tasksPerPlayer": 4, "meetingTime": 120}'::jsonb
+    '{"impostors": 1, "cooldown": 45, "sabotageCooldown": 30, "sabotageDuration": 45, "emergencyCooldown": 30, "disabledMinigames": [], "rooms": ["Cucina", "Garage", "Bagno", "Salotto", "Cantina"], "tasksPerPlayer": 4, "meetingTime": 120}'::jsonb
   );
 
   FOR v_attempt IN 1..10 LOOP
@@ -695,16 +698,39 @@ BEGIN
     RAISE EXCEPTION 'Il round non è attivo';
   END IF;
 
+  SELECT * INTO v_task
+  FROM public.tasks
+  WHERE id = p_task_id
+    AND room_id = p_room_id
+    AND player_id = v_uid::text
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Task non trovata o non autorizzata';
+  END IF;
+
+  IF v_task.completed THEN
+    RETURN NEXT v_task;
+    RETURN;
+  END IF;
+
+  IF v_task.current_step < v_task.total_steps THEN
+    UPDATE public.tasks
+    SET current_step = v_task.current_step + 1
+    WHERE id = p_task_id
+      AND room_id = p_room_id
+      AND player_id = v_uid::text
+    RETURNING * INTO v_task;
+    RETURN NEXT v_task;
+    RETURN;
+  END IF;
+
   UPDATE public.tasks
   SET completed = true
   WHERE id = p_task_id
     AND room_id = p_room_id
     AND player_id = v_uid::text
   RETURNING * INTO v_task;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Task non trovata o non autorizzata';
-  END IF;
 
   IF NOT v_task.is_fake THEN
     PERFORM public.check_and_apply_victory(p_room_id);
@@ -838,18 +864,12 @@ BEGIN
   END IF;
 
   v_sabotage_cooldown := greatest(
-    15,
-    least(
-      120,
-      coalesce(nullif(pg_catalog.btrim(coalesce(v_room.settings->>'sabotageCooldown', '')), '')::int, 30)
-    )
+    0,
+    coalesce(nullif(pg_catalog.btrim(coalesce(v_room.settings->>'sabotageCooldown', '')), '')::int, 30)
   );
   v_sabotage_duration := greatest(
-    20,
-    least(
-      120,
-      coalesce(nullif(pg_catalog.btrim(coalesce(v_room.settings->>'sabotageDuration', '')), '')::int, 45)
-    )
+    1,
+    coalesce(nullif(pg_catalog.btrim(coalesce(v_room.settings->>'sabotageDuration', '')), '')::int, 45)
   );
 
   IF v_room.round_started_at IS NOT NULL AND v_room.last_sabotage_ended_at IS NOT NULL THEN
@@ -858,7 +878,8 @@ BEGIN
     v_anchor := coalesce(v_room.last_sabotage_ended_at, v_room.round_started_at);
   END IF;
 
-  IF v_anchor IS NOT NULL
+  IF v_sabotage_cooldown > 0
+     AND v_anchor IS NOT NULL
      AND pg_catalog.now() + interval '1 second' < v_anchor + pg_catalog.make_interval(secs => v_sabotage_cooldown) THEN
     RAISE EXCEPTION 'Cooldown sabotaggio attivo';
   END IF;
@@ -1091,6 +1112,7 @@ DECLARE
   v_is_player boolean := false;
   v_is_hub boolean := false;
   v_room public.rooms;
+  v_emergency_cooldown int;
   v_meeting_seconds int;
   v_reason text;
 BEGIN
@@ -1137,12 +1159,22 @@ BEGIN
     IF p_is_emergency AND v_room.sabotage_ends_at IS NOT NULL THEN
       RAISE EXCEPTION 'Impossibile chiamare emergenza durante un sabotaggio';
     END IF;
+    v_emergency_cooldown := greatest(
+      0,
+      coalesce(nullif(pg_catalog.btrim(coalesce(v_room.settings->>'emergencyCooldown', '')), '')::int, 30)
+    );
+    IF p_is_emergency
+       AND v_emergency_cooldown > 0
+       AND v_room.round_started_at IS NOT NULL
+       AND pg_catalog.now() + interval '1 second' < v_room.round_started_at + pg_catalog.make_interval(secs => v_emergency_cooldown) THEN
+      RAISE EXCEPTION 'Cooldown emergenza attivo';
+    END IF;
   END IF;
 
   -- GREATEST è un costrutto SQL, non una funzione di pg_catalog: niente prefisso
   v_meeting_seconds := greatest(
-    30,
-    coalesce((v_room.settings->>'meetingTime')::int, 120)
+    5,
+    coalesce(nullif(pg_catalog.btrim(coalesce(v_room.settings->>'meetingTime', '')), '')::int, 120)
   );
   v_reason := coalesce(
     nullif(pg_catalog.btrim(coalesce(p_reason, '')), ''),

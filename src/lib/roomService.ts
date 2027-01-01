@@ -1,6 +1,9 @@
 import { evaluateVictory, tallyMeetingVotes } from '@/lib/gameRules';
 import { ensureAnonymousSession, requireSupabase } from '@/lib/supabase';
-import { getEligibleMinigames } from '@/minigames/registry';
+import {
+  getEligibleMinigames,
+  type MinigameDefinition,
+} from '@/minigames/registry';
 import {
   DEFAULT_ROOM_SETTINGS,
   MEETING_RESULT_DURATION_SECONDS,
@@ -489,12 +492,56 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
     throw new Error('Attiva almeno una task nelle impostazioni della stanza');
   }
 
+  const seenRooms = new Set<string>();
+  const uniqueRooms: string[] = [];
+  for (const roomName of availableRooms) {
+    const trimmed = roomName.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed && !seenRooms.has(key)) {
+      seenRooms.add(key);
+      uniqueRooms.push(trimmed);
+    }
+  }
+  const effectiveUniqueRooms =
+    uniqueRooms.length > 0 ? uniqueRooms : [...DEFAULT_ROOM_SETTINGS.rooms];
+
+  const multiRoomSpec = eligibleMinigames.find((m) => m.isMultiRoom);
+  const canUseMultiRoom =
+    Boolean(multiRoomSpec) && effectiveUniqueRooms.length >= 2;
+  const singleMinigames = eligibleMinigames.filter((m) => !m.isMultiRoom);
+
+  if (!canUseMultiRoom && singleMinigames.length === 0) {
+    throw new Error(
+      'La missione doppia richiede almeno 2 stanze (oppure attiva altre task)',
+    );
+  }
+
   const tasksToInsert: Array<Omit<Task, 'id'>> = [];
 
   for (const player of players) {
     const isFake = impostorSet.has(player.id);
     const assignedRooms = pickDistinctRooms(availableRooms, tasksPerPlayer);
-    const assignedMinigames = pickDistinctItems(eligibleMinigames, tasksPerPlayer);
+
+    const selectedSpecs: MinigameDefinition[] = [];
+    if (canUseMultiRoom && multiRoomSpec && tasksPerPlayer >= 1) {
+      selectedSpecs.push(multiRoomSpec);
+    }
+
+    const remainingCount = tasksPerPlayer - selectedSpecs.length;
+    if (remainingCount > 0) {
+      const basePool =
+        singleMinigames.length > 0 ? singleMinigames : eligibleMinigames;
+      const weightedPool: MinigameDefinition[] = [];
+      for (const spec of basePool) {
+        const copies = Math.max(1, spec.maxPerPlayer ?? 1);
+        for (let copyIdx = 0; copyIdx < copies; copyIdx += 1) {
+          weightedPool.push(spec);
+        }
+      }
+      selectedSpecs.push(...pickDistinctItems(weightedPool, remainingCount));
+    }
+
+    const assignedMinigames = shuffleArray(selectedSpecs);
 
     for (let i = 0; i < tasksPerPlayer; i += 1) {
       let location = assignedRooms[i];
@@ -509,10 +556,26 @@ export async function startMatch(room: Room): Promise<RoomSnapshot> {
       ) {
         location = postItRooms[randomInt(postItRooms.length)];
       }
+
+      let secondLocation: string | null = null;
+      let totalSteps = 1;
+      if (spec.isMultiRoom && effectiveUniqueRooms.length >= 2) {
+        const otherRooms = effectiveUniqueRooms.filter(
+          (r) => r.toLowerCase() !== location.toLowerCase(),
+        );
+        if (otherRooms.length > 0) {
+          secondLocation = otherRooms[randomInt(otherRooms.length)];
+          totalSteps = 2;
+        }
+      }
+
       tasksToInsert.push({
         room_id: freshRoom.id,
         player_id: player.id,
         location,
+        second_location: secondLocation,
+        current_step: 1,
+        total_steps: totalSteps,
         minigame: spec.id,
         title: spec.title,
         completed: false,

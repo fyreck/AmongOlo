@@ -13,6 +13,10 @@ export interface AlibiParticipant {
 export interface MinigameContext {
   taskId: string;
   location: string;
+  secondLocation?: string;
+  currentStep?: number;
+  totalSteps?: number;
+  variantIndex?: number;
   isFake: boolean;
   playerStatus: PlayerStatus;
   playerId: string;

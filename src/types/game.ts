@@ -19,6 +19,9 @@ export interface Task {
   room_id: string;
   player_id: string;
   location: string;
+  second_location: string | null;
+  current_step: number;
+  total_steps: number;
   minigame: TaskMinigame;
   title: string;
   completed: boolean;
@@ -44,6 +47,7 @@ export interface RoomSettings {
   cooldown: number;
   sabotageCooldown: number;
   sabotageDuration: number;
+  emergencyCooldown: number;
   disabledMinigames: string[];
   rooms: string[];
   tasksPerPlayer: number;
@@ -57,6 +61,7 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   cooldown: 45,
   sabotageCooldown: 30,
   sabotageDuration: 45,
+  emergencyCooldown: 30,
   disabledMinigames: [],
   rooms: ['Cucina', 'Garage', 'Bagno', 'Salotto', 'Cantina'],
   tasksPerPlayer: 4,
@@ -104,15 +109,16 @@ export interface StoredSession {
 
 export const MIN_IMPOSTORS = 1;
 export const MAX_IMPOSTORS = 3;
-export const MIN_COOLDOWN = 15;
-export const MAX_COOLDOWN = 90;
+export const MIN_COOLDOWN = 0;
 export const COOLDOWN_STEP = 5;
-export const MIN_SABOTAGE_COOLDOWN = 15;
-export const MAX_SABOTAGE_COOLDOWN = 120;
+export const MIN_SABOTAGE_COOLDOWN = 0;
 export const SABOTAGE_COOLDOWN_STEP = 5;
-export const MIN_SABOTAGE_DURATION = 20;
-export const MAX_SABOTAGE_DURATION = 120;
+export const MIN_SABOTAGE_DURATION = 1;
 export const SABOTAGE_DURATION_STEP = 5;
+export const MIN_EMERGENCY_COOLDOWN = 0;
+export const EMERGENCY_COOLDOWN_STEP = 5;
+export const MIN_MEETING_TIME = 5;
+export const MEETING_TIME_STEP = 10;
 export const MIN_TASKS_PER_PLAYER = 2;
 export const MAX_TASKS_PER_PLAYER = 8;
 export const MIN_PLAYERS_TO_START = 3;
@@ -197,6 +203,11 @@ export function normalizeRoomSettings(
       ? Math.round(raw.sabotageDuration)
       : DEFAULT_ROOM_SETTINGS.sabotageDuration;
 
+  const emergencyCooldownValue =
+    typeof raw?.emergencyCooldown === 'number' && Number.isFinite(raw.emergencyCooldown)
+      ? Math.round(raw.emergencyCooldown)
+      : DEFAULT_ROOM_SETTINGS.emergencyCooldown;
+
   const disabledMinigames: string[] = [];
   if (Array.isArray(raw?.disabledMinigames)) {
     const seen = new Set<string>();
@@ -227,7 +238,7 @@ export function normalizeRoomSettings(
 
   const meetingTime =
     typeof raw?.meetingTime === 'number' && Number.isFinite(raw.meetingTime)
-      ? raw.meetingTime
+      ? Math.max(MIN_MEETING_TIME, Math.round(raw.meetingTime))
       : DEFAULT_ROOM_SETTINGS.meetingTime;
 
   const postItEnabled = Boolean(raw?.postItEnabled);
@@ -246,17 +257,10 @@ export function normalizeRoomSettings(
 
   return {
     impostors: clamp(impostorsValue, MIN_IMPOSTORS, MAX_IMPOSTORS),
-    cooldown: clamp(cooldownValue, MIN_COOLDOWN, MAX_COOLDOWN),
-    sabotageCooldown: clamp(
-      sabotageCooldownValue,
-      MIN_SABOTAGE_COOLDOWN,
-      MAX_SABOTAGE_COOLDOWN,
-    ),
-    sabotageDuration: clamp(
-      sabotageDurationValue,
-      MIN_SABOTAGE_DURATION,
-      MAX_SABOTAGE_DURATION,
-    ),
+    cooldown: Math.max(MIN_COOLDOWN, cooldownValue),
+    sabotageCooldown: Math.max(MIN_SABOTAGE_COOLDOWN, sabotageCooldownValue),
+    sabotageDuration: Math.max(MIN_SABOTAGE_DURATION, sabotageDurationValue),
+    emergencyCooldown: Math.max(MIN_EMERGENCY_COOLDOWN, emergencyCooldownValue),
     disabledMinigames,
     rooms: roomsValue.length > 0 ? roomsValue : [...DEFAULT_ROOM_SETTINGS.rooms],
     tasksPerPlayer,
